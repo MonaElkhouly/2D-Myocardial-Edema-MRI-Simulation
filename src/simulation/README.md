@@ -14,20 +14,26 @@ Verified environment:
 Create and activate a virtual environment:
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+py -3.11 -m venv .venv311
+.\.venv311\Scripts\Activate.ps1
 ```
 
 Install dependencies:
 
 ```powershell
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
 Verify the installation:
 
 ```powershell
 python -c "import cmrsim, tensorflow as tf, numpy as np; print('CMRsim:', cmrsim.__version__); print('TensorFlow:', tf.__version__); print('NumPy:', np.__version__)"
+```
+
+Run the Phase 2 phantom integration test from the repository root:
+
+```powershell
+python .\src\simulation\test_phantom_integration.py
 ```
 
 ### Google Colab Setup (GPU)
