@@ -1,4 +1,3 @@
-
 # CMRsim Setup, Source Inspection and Validation
 
 ## 1. Environment Setup
@@ -118,13 +117,13 @@ Input shapes:
 
 | Input | Shape | Data type |
 |---|---|---|
-| `initial_position` | (N, 3) | float32 |
-| `magnetization` | (1, N, 3) or (N, 3) | complex64 |
-| `T1` | (N,) | float32 |
-| `T2` | (N,) | float32 |
-| `M0` | (N,) | float32 |
+| `initial_position` | `(N, 3)` | `float32` |
+| `magnetization` | `(1, N, 3)` or `(N, 3)` | `complex64` |
+| `T1` | `(N,)` | `float32` |
+| `T2` | `(N,)` | `float32` |
+| `M0` | `(N,)` | `float32` |
 
-Here, N is the number of simulated particles.
+Here, `N` is the number of simulated particles.
 
 ### Magnetization Representation
 
@@ -136,13 +135,13 @@ CMRsim represents magnetization using:
 
 where:
 
-\[
-M_+=M_x+iM_y
-\]
+$$
+M_+ = M_x + iM_y
+$$
 
-\[
-M_-=M_x-iM_y
-\]
+$$
+M_- = M_x - iM_y
+$$
 
 The magnetization tensor therefore contains three components per particle.
 
@@ -163,31 +162,31 @@ The inspected Bloch operator performs the following operations:
 
 The simulator calculates the flip-angle increment using adjacent RF waveform samples:
 
-\[
+$$
 \Delta\alpha =
 \gamma\Delta t
 \frac{B_1(t)+B_1(t+\Delta t)}{2}
-\]
+$$
 
 The resulting flip angle is applied as a hard-pulse rotation around the y-axis for a positive real RF amplitude.
 
 For initial magnetization:
 
-\[
-\mathbf{M}=(0,0,1)
-\]
+$$
+\mathbf{M}(0) = (0,0,1)
+$$
 
 a 90-degree rotation produces:
 
-\[
-\mathbf{M}=(1,0,0)
-\]
+$$
+\mathbf{M} = (1,0,0)
+$$
 
 ### 3.2 Gradient-Induced Phase
 
 The simulator calculates the phase increment caused by gradients using:
 
-\[
+$$
 \Delta\phi =
 \gamma\Delta t
 \frac{
@@ -195,14 +194,14 @@ The simulator calculates the phase increment caused by gradients using:
 +
 \mathbf{G}(t+\Delta t)\cdot\mathbf{r}(t+\Delta t)
 }{2}
-\]
+$$
 
 where:
 
-- \(\gamma\): gyromagnetic ratio
-- \(\mathbf{G}\): gradient vector
-- \(\mathbf{r}\): particle position
-- \(\Delta t\): time interval
+- $\gamma$: Gyromagnetic ratio
+- $\mathbf{G}$: Gradient vector
+- $\mathbf{r}$: Particle position
+- $\Delta t$: Time interval
 
 This is a trapezoidal approximation of the gradient-induced phase integral.
 
@@ -210,13 +209,13 @@ This is a trapezoidal approximation of the gradient-induced phase integral.
 
 The transverse magnetization is rotated by the accumulated phase:
 
-\[
+$$
 M_+(t+\Delta t)=M_+(t)e^{i\Delta\phi}
-\]
+$$
 
-\[
+$$
 M_-(t+\Delta t)=M_-(t)e^{-i\Delta\phi}
-\]
+$$
 
 The longitudinal component remains unchanged during phase rotation.
 
@@ -224,31 +223,31 @@ The longitudinal component remains unchanged during phase rotation.
 
 The relaxation implementation calculates:
 
-\[
+$$
 E_1=e^{-\Delta t/T_1}
-\]
+$$
 
-\[
+$$
 E_2=e^{-\Delta t/T_2}
-\]
+$$
 
-Transverse relaxation:
+**Transverse relaxation:**
 
-\[
+$$
 M_{xy}(t+\Delta t)
 =
 M_{xy}(t)e^{-\Delta t/T_2}
-\]
+$$
 
-Longitudinal recovery:
+**Longitudinal recovery:**
 
-\[
+$$
 M_z(t+\Delta t)
 =
 M_z(t)e^{-\Delta t/T_1}
 +
 \left(1-e^{-\Delta t/T_1}\right)
-\]
+$$
 
 The inspected implementation uses an equilibrium longitudinal magnetization of 1. The `M0` argument is not used directly in this relaxation calculation.
 
@@ -270,23 +269,23 @@ The role of `M0` in ADC sampling should be considered separately from its role i
 | Gradient waveform | Magnetic field gradient | mT/m (documented) |
 | RF waveform | RF magnetic field | µT (documented) |
 | Time grid | Simulation time points | ms (used in tests) |
-| Gyromagnetic ratio | \(\gamma\) | rad/(mT·ms) used in tests |
-| Magnetization | Three-component representation | complex64 |
-| M0 | Equilibrium magnetization input | float32 |
+| Gyromagnetic ratio | $\gamma$ | rad/(mT·ms) used in tests |
+| Magnetization | Three-component representation | `complex64` |
+| M0 | Equilibrium magnetization input | `float32` |
 
 ### Proton Gyromagnetic Ratio
 
 The reference value used in the RF and gradient tests was:
 
-\[
+$$
 \gamma=267.522\ \frac{\mathrm{rad}}{\mathrm{mT}\cdot\mathrm{ms}}
-\]
+$$
 
 This corresponds to the proton gyromagnetic ratio.
 
 ### Unit Convention Caveat
 
-The constructor documentation describes gamma as rad/ms/m, while gradient waveforms are documented in mT/m. The RF waveform documentation specifies complex64 but does not explicitly state its unit in the constructor.
+The constructor documentation describes gamma as rad/ms/m, while gradient waveforms are documented in mT/m. The RF waveform documentation specifies `complex64` but does not explicitly state its unit in the constructor.
 
 The numerical RF and gradient tests passed using the value above and the numerical waveform amplitudes supplied in the test scripts.
 
@@ -304,15 +303,13 @@ All tests passed against their analytical expectations.
 
 ### 5.1 T1 Relaxation Test
 
-File:
-
-`test_relaxation.py`
+**File:** `test_relaxation.py`
 
 Initial condition:
 
-\[
+$$
 M_z(0)=0
-\]
+$$
 
 Parameters:
 
@@ -322,31 +319,29 @@ Parameters:
 
 Analytical equation:
 
-\[
+$$
 M_z(t)=1-e^{-t/T_1}
-\]
+$$
 
 Expected result:
 
-\[
+$$
 M_z(100)=1-e^{-100/1139}
-\]
+$$
 
-Result: **PASS**
+**Result: PASS**
 
 The simulated longitudinal recovery agreed with the analytical value within the test tolerance.
 
 ### 5.2 T2 Relaxation Test
 
-File:
-
-`test_relaxation.py`
+**File:** `test_relaxation.py`
 
 Initial condition:
 
-\[
+$$
 M_{xy}(0)=1
-\]
+$$
 
 Parameters:
 
@@ -355,31 +350,29 @@ Parameters:
 
 Analytical equation:
 
-\[
+$$
 M_{xy}(t)=M_{xy}(0)e^{-t/T_2}
-\]
+$$
 
 Expected result:
 
-\[
+$$
 |M_{xy}(100)|=e^{-100/52}
-\]
+$$
 
-Result: **PASS**
+**Result: PASS**
 
 The simulated transverse decay agreed with the analytical value within the test tolerance.
 
 ### 5.3 RF Calibration Test
 
-File:
-
-`test_rf_calibration.py`
+**File:** `test_rf_calibration.py`
 
 Initial condition:
 
-\[
+$$
 \mathbf{M}(0)=(0,0,1)
-\]
+$$
 
 Parameters:
 
@@ -387,23 +380,23 @@ Parameters:
 - Pulse duration = 1 ms
 - T1 = 1139 ms
 - T2 = 52 ms
-- \(\gamma=267.522\ \mathrm{rad/(mT\cdot ms)}\)
+- $\gamma=267.522\ \mathrm{rad/(mT\cdot ms)}$
 
 The test applied a rectangular RF waveform and compared the final magnetization with the expected 90-degree rotation, including relaxation during the pulse.
 
 Expected values:
 
-\[
+$$
 M_x=e^{-1/52}
-\]
+$$
 
-\[
+$$
 M_y=0
-\]
+$$
 
-\[
+$$
 M_z=1-e^{-1/1139}
-\]
+$$
 
 Approximate expected results:
 
@@ -411,60 +404,58 @@ Approximate expected results:
 - My = 0
 - Mz = 0.000877
 
-Result: **PASS**
+**Result: PASS**
 
 The simulated magnetization agreed with the analytical expectation within the test tolerance.
 
 ### 5.4 Gradient-Induced Phase Test
 
-File:
-
-`test_gradient_phase.py`
+**File:** `test_gradient_phase.py`
 
 Initial condition:
 
-\[
+$$
 M_+(0)=1
-\]
+$$
 
 Parameters:
 
-- \(G_x=1\ \mathrm{mT/m}\)
-- \(x=0.01\ \mathrm{m}\)
+- $G_x=1\ \mathrm{mT/m}$
+- $x=0.01\ \mathrm{m}$
 - Duration = 1 ms
 - T1 = 1139 ms
 - T2 = 52 ms
-- \(\gamma=267.522\ \mathrm{rad/(mT\cdot ms)}\)
+- $\gamma=267.522\ \mathrm{rad/(mT\cdot ms)}$
 
 Analytical phase:
 
-\[
+$$
 \Delta\phi=\gamma G_x x\Delta t
-\]
+$$
 
 Expected phase:
 
-\[
+$$
 \Delta\phi=267.522\times1\times0.01\times1
-\]
+$$
 
-\[
+$$
 \Delta\phi=2.67522\ \mathrm{rad}
-\]
+$$
 
 Expected transverse magnetization:
 
-\[
+$$
 M_+=e^{-1/52}e^{i(2.67522)}
-\]
+$$
 
 Expected longitudinal magnetization:
 
-\[
+$$
 M_z=1-e^{-1/1139}
-\]
+$$
 
-Result: **PASS**
+**Result: PASS**
 
 The simulated phase and magnetization components agreed with the analytical expectations within the test tolerance.
 
@@ -488,6 +479,6 @@ They do not yet validate multi-particle simulations, ADC signal accumulation, or
 ### Remaining Considerations
 
 - Resolve the physical RF waveform unit convention.
-- Inspect the exact role of M0 in ADC signal sampling.
+- Inspect the exact role of `M0` in ADC signal sampling.
 - Extend validation to multiple particles and spatially varying gradients.
 - Verify signal acquisition and ADC accumulation before relying on simulated image data.
