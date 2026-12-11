@@ -311,6 +311,9 @@ def main() -> None:
     tifill_path = save_prepared_particles(
         t2stir_tifill, DEFAULT_OUTPUT_DIR / "t2stir_prepared_tifill.npz"
     )
+    t2p_path = save_prepared_particles(
+        t2p, DEFAULT_OUTPUT_DIR / "t2p_prepared_baseline.npz"
+    )
     waveform_figure = DEFAULT_OUTPUT_DIR / "fig1b_t2stir_waveforms.png"
     phantom_figure = DEFAULT_OUTPUT_DIR / "phantom_t2stir_maps.png"
     _save_waveform_figure(waveform_figure)
@@ -323,7 +326,13 @@ def main() -> None:
         t2stir_fatnull,
     )
     print("\nSaved outputs:")
-    for path in (fatnull_path, tifill_path, waveform_figure, phantom_figure):
+    for path in (
+        fatnull_path,
+        tifill_path,
+        t2p_path,
+        waveform_figure,
+        phantom_figure,
+    ):
         print(path)
 
 
