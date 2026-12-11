@@ -183,7 +183,7 @@ def compute_ti_fill(
     ti_fat_ms : float
         Fat-nulling inversion time in milliseconds.
     r_lfa : int
-        Number of low-flip-angle preparation TRs.
+        Number of linear flip angle (LFA) preparation TRs.
     n_lines_before_center : int
         Number of bSSFP lines before k-space center.
     tr_ms : float

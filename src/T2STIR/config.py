@@ -29,9 +29,9 @@ MIN_TE_PREP_121_MS: float = 20.48
 FREQ_SWEEP_KHZ: float = 4.88
 HALF_FREQ_SWEEP_KHZ: float = FREQ_SWEEP_KHZ / 2.0
 DELTA_OMEGA_MAX_RAD_PER_MS: float = 2.0 * np.pi * HALF_FREQ_SWEEP_KHZ
-TANH_XI: float = 10.0
-TAN_KAPPA: float = float(np.arctan(20.0))
-DEFAULT_B1_MAX_MT: float = 0.018
+TANH_XI: float = 3.0
+TAN_KAPPA: float = float(np.arctan(5.0))
+DEFAULT_B1_MAX_MT: float = 0.025
 DEFAULT_TE_PREP_MS: float = 60.0
 PHASE7_TE_PREP_GRID_MS: tuple[float, ...] = (
     40.0,
