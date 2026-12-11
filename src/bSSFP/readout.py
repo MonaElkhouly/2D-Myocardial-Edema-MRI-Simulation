@@ -1,4 +1,4 @@
-"""Single-shot bSSFP readout of T2STIR-prepared particles."""
+"""Single-shot bSSFP readout of prepared T2STIR and T2p particles."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +18,7 @@ from .config import (
 
 @dataclass(frozen=True)
 class PreparedParticles:
-    """Validated T2STIR particle state and preparation timing metadata."""
+    """Validated prepared particle state and preparation timing metadata."""
 
     initial_position: np.ndarray
     magnetization: np.ndarray
@@ -48,6 +48,7 @@ class BSSFPReadoutResult:
     ti_fat_ms: float
     wait_duration_ms: float
     te_prep_ms: float
+    mode: str
     config: BSSFPConfig
 
 
@@ -64,7 +65,7 @@ def _finite_scalar(name: str, value: np.ndarray) -> float:
 def load_prepared_particles(
     npz_path: str | Path = DEFAULT_PREPARED_PARTICLES_PATH,
 ) -> PreparedParticles:
-    """Load and validate the saved T2STIR-at-TI_fill particle state."""
+    """Load and validate a saved T2STIR or T2p particle state."""
     path = Path(npz_path)
     if not path.is_file():
         raise FileNotFoundError(f"Could not find prepared particle file: {path}")
@@ -137,8 +138,10 @@ def load_prepared_particles(
     if mode_value.shape != ():
         raise ValueError("mode metadata must be a scalar string.")
     mode = str(mode_value.item())
-    if mode != "T2STIR":
-        raise ValueError(f"Expected a T2STIR prepared state, got mode {mode!r}.")
+    if mode not in {"T2STIR", "T2p"}:
+        raise ValueError(
+            f"Expected a T2STIR or T2p prepared state, got mode {mode!r}."
+        )
 
     return PreparedParticles(
         initial_position=initial_position,
@@ -160,6 +163,11 @@ def load_prepared_particles(
 def _validate_preparation_timing(
     prepared: PreparedParticles, config: BSSFPConfig
 ) -> None:
+    if prepared.wait_duration_ms < 0.0:
+        raise ValueError("Prepared NPZ wait_duration_ms must be non-negative.")
+    if prepared.mode == "T2p":
+        return
+
     expected_ti_fill_ms = prepared.ti_fat_ms - (
         config.n_lfa_pulses + config.n_lines_before_center
     ) * config.tr_ms
@@ -174,7 +182,7 @@ def _validate_preparation_timing(
         raise ValueError(
             "Prepared NPZ timing does not match the bSSFP settings: stored "
             f"TI_fill={prepared.wait_duration_ms:.3f} ms, expected "
-            f"{expected_ti_fill_ms:.3f} ms. Regenerate t2stir_prepared_tifill.npz "
+            f"{expected_ti_fill_ms:.3f} ms. Regenerate the T2STIR prepared NPZ "
             "with the selected LFA count, pre-center line count, and TR."
         )
     if not np.isclose(
@@ -562,6 +570,7 @@ def run_bssfp_readout(
         ti_fat_ms=prepared.ti_fat_ms,
         wait_duration_ms=prepared.wait_duration_ms,
         te_prep_ms=prepared.te_prep_ms,
+        mode=prepared.mode,
         config=config,
     )
 
@@ -587,6 +596,7 @@ def save_result(
         ti_fat_ms=np.float32(result.ti_fat_ms),
         center_sample_time_ms=np.float32(result.center_sample_time_ms),
         center_sample_offset_ms=np.float32(result.center_sample_offset_ms),
+        mode=np.asarray(result.mode),
         n_lfa_pulses=np.int32(result.config.n_lfa_pulses),
         n_lines_before_center=np.int32(result.config.n_lines_before_center),
         flip_angle_deg=np.float32(result.config.flip_angle_deg),
@@ -643,7 +653,7 @@ def save_overview_figure(
         cmap="gray",
         aspect="equal",
     )
-    axes[0, 1].set_title("T2STIR-bSSFP reconstructed magnitude")
+    axes[0, 1].set_title(f"{result.mode}-bSSFP reconstructed magnitude")
     axes[0, 1].set_xlabel("x (mm)")
     axes[0, 1].set_ylabel("y (mm)")
     fig.colorbar(image_plot, ax=axes[0, 1], shrink=0.8)
@@ -677,9 +687,9 @@ def save_overview_figure(
     axes[1, 1].set_ylabel("Relative signal (a.u.)")
     axes[1, 1].tick_params(axis="x", rotation=20)
     fig.suptitle(
-        "Single-shot T2STIR-bSSFP: "
+        f"Single-shot {result.mode}-bSSFP: "
         f"center sample {result.center_sample_time_ms:.2f} ms "
-        f"(TI_fat {result.ti_fat_ms:.2f} ms)"
+        f"after preparation"
     )
     fig.savefig(path, dpi=180, bbox_inches="tight")
     plt.close(fig)
@@ -743,13 +753,14 @@ def save_timing_figure(
         label="K-space center sample",
         zorder=4,
     )
-    axis.axvline(
-        result.ti_fat_ms,
-        color="seagreen",
-        linestyle="--",
-        linewidth=1.8,
-        label="Nominal TI_fat",
-    )
+    if result.mode == "T2STIR":
+        axis.axvline(
+            result.ti_fat_ms,
+            color="seagreen",
+            linestyle="--",
+            linewidth=1.8,
+            label="Nominal TI_fat",
+        )
     axis.axvline(
         result.center_sample_time_ms,
         color="crimson",
@@ -757,20 +768,16 @@ def save_timing_figure(
         linewidth=1.2,
     )
     axis.set_yticks((12, 29), ("Readout echoes", "Preparation timing"))
-    axis.set_xlabel("Time after the end of T2STIR preparation (ms)")
-    axis.set_title("T2STIR-bSSFP timing: TI_fill is already in the input NPZ")
+    axis.set_xlabel(f"Time after the end of {result.mode} preparation (ms)")
+    if result.mode == "T2STIR":
+        axis.set_title("T2STIR-bSSFP timing: TI_fill is already in the input NPZ")
+    else:
+        axis.set_title("T2p-bSSFP timing: baseline has no post-preparation wait")
     axis.set_xlim(0.0, line_sample_times_ms[-1] + config.tr_ms)
     axis.grid(axis="x", alpha=0.25)
     legend_handles = [
-        Patch(facecolor="lightgray", label="TI_fill in NPZ"),
+        Patch(facecolor="lightgray", label="Post-preparation wait in NPZ"),
         Patch(facecolor="steelblue", label="LFA train"),
-        Line2D(
-            [0],
-            [0],
-            color="seagreen",
-            linestyle="--",
-            label=f"TI_fat = {result.ti_fat_ms:.2f} ms",
-        ),
         Line2D(
             [0],
             [0],
@@ -784,7 +791,124 @@ def save_timing_figure(
             ),
         ),
     ]
+    if result.mode == "T2STIR":
+        legend_handles.append(
+            Line2D(
+                [0],
+                [0],
+                color="seagreen",
+                linestyle="--",
+                label=f"TI_fat = {result.ti_fat_ms:.2f} ms",
+            )
+        )
     axis.legend(handles=legend_handles, loc="upper left", ncol=2, fontsize=8)
+    fig.savefig(path, dpi=180, bbox_inches="tight")
+    plt.close(fig)
+    return path
+
+
+def save_comparison_figure(
+    t2stir_result: BSSFPReadoutResult,
+    t2p_result: BSSFPReadoutResult,
+    output_path: str | Path,
+) -> Path:
+    """Save matched-scale T2STIR/T2p images and tissue-signal comparison."""
+    if t2stir_result.mode != "T2STIR" or t2p_result.mode != "T2p":
+        raise ValueError("Comparison requires T2STIR first and T2p second.")
+    if t2stir_result.config != t2p_result.config:
+        raise ValueError("T2STIR and T2p results must use identical readout settings.")
+    if t2stir_result.image_magnitude.shape != t2p_result.image_magnitude.shape:
+        raise ValueError("T2STIR and T2p image matrices must match.")
+    if not np.array_equal(t2stir_result.tissue_labels, t2p_result.tissue_labels):
+        raise ValueError("T2STIR and T2p tissue-label grids must match.")
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    extent = (
+        -t2stir_result.config.fov_x_mm / 2.0,
+        t2stir_result.config.fov_x_mm / 2.0,
+        -t2stir_result.config.fov_y_mm / 2.0,
+        t2stir_result.config.fov_y_mm / 2.0,
+    )
+    tissue_names = {
+        1: "LV blood",
+        2: "Normal myocardium",
+        3: "Edema",
+        4: "Fat",
+    }
+    vmax = max(
+        float(np.max(t2stir_result.image_magnitude)),
+        float(np.max(t2p_result.image_magnitude)),
+    )
+    fig, axes = plt.subplots(2, 2, figsize=(12, 9), constrained_layout=True)
+    for axis, result in zip(
+        axes[0], (t2stir_result, t2p_result), strict=True
+    ):
+        image_plot = axis.imshow(
+            result.image_magnitude,
+            origin="lower",
+            extent=extent,
+            interpolation="nearest",
+            cmap="gray",
+            vmin=0.0,
+            vmax=vmax,
+            aspect="equal",
+        )
+        axis.set_title(
+            f"{result.mode} (wait {result.wait_duration_ms:.2f} ms)"
+        )
+        axis.set_xlabel("x (mm)")
+        axis.set_ylabel("y (mm)")
+    fig.colorbar(image_plot, ax=axes[0, :], label="Magnitude (a.u.)", shrink=0.85)
+
+    labels = t2stir_result.tissue_labels
+    present_tissues = [
+        label for label in tissue_names if np.any(labels == label)
+    ]
+    x_positions = np.arange(len(present_tissues), dtype=np.float64)
+    width = 0.36
+    for offset, result, name in (
+        (-width / 2.0, t2stir_result, "T2STIR"),
+        (width / 2.0, t2p_result, "T2p"),
+    ):
+        means = [
+            float(np.mean(result.image_magnitude[labels == label]))
+            for label in present_tissues
+        ]
+        axes[1, 0].bar(
+            x_positions + offset,
+            means,
+            width,
+            label=name,
+            color="royalblue" if name == "T2STIR" else "darkorange",
+        )
+    axes[1, 0].set_xticks(
+        x_positions,
+        [tissue_names[label] for label in present_tissues],
+        rotation=20,
+        ha="right",
+    )
+    axes[1, 0].set_ylabel("Mean magnitude (a.u.)")
+    axes[1, 0].set_title("Mean signal by tissue (shared scale)")
+    axes[1, 0].legend()
+    axes[1, 1].axis("off")
+    axes[1, 1].text(
+        0.0,
+        0.95,
+        "Same bSSFP readout settings for both preparations.\n"
+        f"T2STIR center sample: "
+        f"{t2stir_result.center_sample_time_ms:.2f} ms after preparation.\n"
+        f"T2p center sample: {t2p_result.center_sample_time_ms:.2f} ms "
+        "after preparation.\n"
+        "T2p uses its saved zero-wait baseline; no TI_fill is added.\n"
+        "Differences include the distinct preparation-to-readout delays.",
+        va="top",
+        transform=axes[1, 1].transAxes,
+    )
+    fig.suptitle("T2STIR-bSSFP vs T2p-bSSFP")
     fig.savefig(path, dpi=180, bbox_inches="tight")
     plt.close(fig)
     return path
@@ -799,4 +923,5 @@ __all__ = [
     "save_result",
     "save_overview_figure",
     "save_timing_figure",
+    "save_comparison_figure",
 ]

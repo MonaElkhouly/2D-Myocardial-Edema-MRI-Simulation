@@ -10,6 +10,7 @@ from .readout import (
     save_overview_figure,
     save_result,
     save_timing_figure,
+    save_comparison_figure,
 )
 
 __all__ = [
@@ -23,4 +24,5 @@ __all__ = [
     "save_overview_figure",
     "save_result",
     "save_timing_figure",
+    "save_comparison_figure",
 ]

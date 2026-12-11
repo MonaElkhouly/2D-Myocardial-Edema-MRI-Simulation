@@ -9,7 +9,10 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from src.bSSFP.config import DEFAULT_CONFIG
+from src.bSSFP.config import (
+    DEFAULT_CONFIG,
+    DEFAULT_T2P_PREPARED_PARTICLES_PATH,
+)
 from src.bSSFP.readout import (
     PreparedParticles,
     _build_lfa_waveforms,
@@ -36,6 +39,13 @@ class BSSFPReadoutTests(unittest.TestCase):
         _validate_preparation_timing(prepared, DEFAULT_CONFIG)
         self.assertEqual(prepared.mode, "T2STIR")
         self.assertEqual(prepared.T1.size, prepared.tissue_labels.size)
+
+    def test_t2p_baseline_keeps_its_zero_wait(self) -> None:
+        prepared = load_prepared_particles(DEFAULT_T2P_PREPARED_PARTICLES_PATH)
+        _validate_preparation_timing(prepared, DEFAULT_CONFIG)
+        self.assertEqual(prepared.mode, "T2p")
+        self.assertEqual(prepared.wait_duration_ms, 0.0)
+        self.assertAlmostEqual(prepared.ti_fill_ms, 42.25988, places=4)
 
     def test_lfa_and_readout_waveform_shapes(self) -> None:
         config = replace(
@@ -111,6 +121,23 @@ class BSSFPReadoutTests(unittest.TestCase):
             mode="T2STIR",
         )
         with self.assertRaisesRegex(ValueError, "Regenerate"):
+            _validate_preparation_timing(prepared, DEFAULT_CONFIG)
+
+    def test_negative_t2p_wait_is_rejected(self) -> None:
+        prepared = PreparedParticles(
+            initial_position=np.zeros((1, 3), dtype=np.float32),
+            magnetization=np.zeros((1, 3), dtype=np.complex64),
+            T1=np.ones(1, dtype=np.float32),
+            T2=np.ones(1, dtype=np.float32),
+            M0=np.ones(1, dtype=np.float32),
+            tissue_labels=np.ones(1, dtype=np.uint8),
+            te_prep_ms=60.0,
+            wait_duration_ms=-1.0,
+            ti_fat_ms=125.46,
+            ti_fill_ms=42.26,
+            mode="T2p",
+        )
+        with self.assertRaisesRegex(ValueError, "non-negative"):
             _validate_preparation_timing(prepared, DEFAULT_CONFIG)
 
     def test_reconstruction_preserves_a_centered_point(self) -> None:

@@ -21,6 +21,13 @@ DEFAULT_PREPARED_PARTICLES_PATH = (
     / "phase4_t2stir_outputs"
     / "t2stir_prepared_tifill.npz"
 )
+DEFAULT_T2P_PREPARED_PARTICLES_PATH = (
+    PROJECT_ROOT
+    / "src"
+    / "T2STIR"
+    / "phase4_t2stir_outputs"
+    / "t2p_prepared_baseline.npz"
+)
 DEFAULT_PHANTOM_GRID_PATH = (
     PROJECT_ROOT
     / "src"
@@ -175,6 +182,7 @@ __all__ = [
     "BSSFPConfig",
     "DEFAULT_CONFIG",
     "DEFAULT_PREPARED_PARTICLES_PATH",
+    "DEFAULT_T2P_PREPARED_PARTICLES_PATH",
     "DEFAULT_PHANTOM_GRID_PATH",
     "DEFAULT_OUTPUT_DIR",
     "DEFAULT_BSSFP_FLIP_ANGLE_DEG",

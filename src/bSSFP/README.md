@@ -1,9 +1,11 @@
-# Phase 5 — T2STIR-prepared bSSFP readout
+# Phase 5 — T2STIR and T2p bSSFP readouts
 
-This package simulates the bSSFP readout from the prepared particle state in
-`src/T2STIR/phase4_t2stir_outputs/t2stir_prepared_tifill.npz`. That file already
-contains the post-preparation `TI_fill` wait; the readout does not apply the
-wait again.
+This package simulates the same bSSFP readout from the prepared particle states
+in `src/T2STIR/phase4_t2stir_outputs/t2stir_prepared_tifill.npz` and
+`src/T2STIR/phase4_t2stir_outputs/t2p_prepared_baseline.npz`. The T2STIR file
+already contains its post-preparation `TI_fill` wait; the readout does not
+apply that wait again. The T2p baseline intentionally has no post-preparation
+wait; its `ti_fill_ms` metadata is not applied as a delay.
 
 ## Editable settings
 
@@ -29,9 +31,10 @@ This is an implementation assumption based on the paper's description of
 linear flip-angle catalysis; confirm the exact pulse schedule before interpreting
 results as an exact reproduction.
 
-Changing the LFA count, pre-center line count, or TR changes `TI_fill`.
-Regenerate the prepared NPZ with matching T2STIR timing before running the
-readout; the loader rejects inconsistent timing metadata.
+Changing the LFA count, pre-center line count, or TR changes T2STIR's required
+`TI_fill`. Regenerate the T2STIR prepared NPZ with matching timing before
+running it; the loader rejects inconsistent T2STIR timing metadata. T2p uses
+the saved wait duration without imposing the T2STIR fat-null timing rule.
 
 ## Run
 
@@ -41,11 +44,13 @@ From the repository root:
 .\.venv311\Scripts\python.exe -m src.bSSFP.run_t2stir_bssfp
 ```
 
-The script writes:
+The script runs both prepared states with identical readout settings and writes:
 
 - `src/bSSFP/phase5_bssfp_outputs/t2stir_bssfp_readout.npz`
+- `src/bSSFP/phase5_bssfp_outputs/t2p_bssfp_readout.npz`
 - `src/bSSFP/phase5_bssfp_outputs/t2stir_bssfp_overview.png`
 - `src/bSSFP/phase5_bssfp_outputs/t2stir_bssfp_timing.png`
+- `src/bSSFP/phase5_bssfp_outputs/t2stir_vs_t2p_bssfp_comparison.png`
 
 The NPZ contains raw k-space, reconstructed complex and magnitude images,
 the downsampled tissue-label map, k-space coordinates, and timing/settings
@@ -55,13 +60,16 @@ k-space magnitude, and mean magnitude by tissue.
 ## Timing convention and limitations
 
 The readout uses finite-duration RF pulses, balanced readout/phase-encoding
-gradients, ADC sampling, and CMRsim's particle signal accumulator. The
-k-space-center sample occurs at
+gradients, ADC sampling, and CMRsim's particle signal accumulator. For each
+prepared state, the k-space-center sample occurs at
 `wait_duration + (n_lfa_pulses + n_lines_before_center) * TR + TE`.
-Because the existing T2STIR timing equation does not include the ADC TE offset,
-the default center sample is 1.3 ms later than the stored nominal `TI_fat`.
-The paper reports a practical fat-nulling range of approximately 110–130 ms;
-the simulation reports this offset explicitly.
+The T2STIR timing equation does not include the ADC TE offset, so its default
+center sample is 1.3 ms later than the stored nominal `TI_fat`. That `TI_fat`
+reference does not indicate a T2p fat-null target. The comparison figure uses
+the same magnitude scale for both images and compares mean signal by tissue.
+Because the saved post-preparation waits differ, image differences reflect
+both preparation contrast and elapsed-time effects; this is not a timing-matched
+isolation of the preparation modules.
 
 This is an idealized simulation: it does not yet include coil sensitivity,
 noise, cardiac motion, or spatially varying B0/B1. The output image has only
