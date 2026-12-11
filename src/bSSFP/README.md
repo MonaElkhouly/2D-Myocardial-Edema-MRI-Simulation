@@ -90,6 +90,24 @@ Because T2STIR applies calculated `TI_fill` and the T2p baseline has no wait,
 image differences reflect both preparation contrast and elapsed-time effects;
 this is not a timing-matched isolation of the preparation modules.
 
+## Phase 6 — End-to-end T2STIR-bSSFP pipeline
+
+Run the full Phase 2 phantom through T2STIR preparation, bSSFP readout, image
+reconstruction, and tissue-wise signal reporting with one command from the
+repository root:
+
+```powershell
+.\.venv311\Scripts\python.exe .\src\phase6_full_sequence.py
+```
+
+The runner reuses the Phase 4 preparation and Phase 5 readout implementations.
+It writes the prepared particle state, reconstructed image/k-space, overview
+and timing figures, and tissue signal CSV under `src/phase6_outputs/`. The
+reported edema and fat checks are directional physical-trend checks, not
+quantitative agreement with published measurements. Signals use normalized
+`M0=1` and omit coil sensitivity, noise, cardiac motion, and patient data, so
+they are relative signal values rather than CNR or clinical predictions.
+
 This is an idealized simulation: it does not yet include coil sensitivity,
 noise, cardiac motion, or spatially varying B0/B1. The output image has only
 64 phase-encoding lines and anisotropic pixels. Verify the signal and
