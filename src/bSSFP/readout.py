@@ -1,6 +1,7 @@
 """Single-shot bSSFP readout of prepared T2STIR and T2p particles."""
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import cmrsim
@@ -160,13 +161,22 @@ def load_prepared_particles(
     )
 
 
-def _validate_preparation_timing(
+def _get_pre_readout_wait_ms(
     prepared: PreparedParticles, config: BSSFPConfig
-) -> None:
+) -> float:
     if prepared.wait_duration_ms < 0.0:
         raise ValueError("Prepared NPZ wait_duration_ms must be non-negative.")
     if prepared.mode == "T2p":
-        return
+        return prepared.wait_duration_ms
+    if prepared.mode != "T2STIR":
+        raise ValueError(f"Unsupported prepared state mode: {prepared.mode!r}.")
+    if not np.isclose(
+        prepared.wait_duration_ms, 0.0, rtol=0.0, atol=0.02
+    ):
+        raise ValueError(
+            "T2STIR readout requires a zero-wait prepared baseline because "
+            "bSSFP applies TI_fill. Regenerate t2stir_prepared_baseline.npz."
+        )
 
     expected_ti_fill_ms = prepared.ti_fat_ms - (
         config.n_lfa_pulses + config.n_lines_before_center
@@ -176,19 +186,48 @@ def _validate_preparation_timing(
             "The selected bSSFP timing requires a negative TI_fill. Reduce the "
             "LFA/line count or TR."
         )
-    if not np.isclose(
-        prepared.wait_duration_ms, expected_ti_fill_ms, rtol=0.0, atol=0.02
-    ):
-        raise ValueError(
-            "Prepared NPZ timing does not match the bSSFP settings: stored "
-            f"TI_fill={prepared.wait_duration_ms:.3f} ms, expected "
-            f"{expected_ti_fill_ms:.3f} ms. Regenerate the T2STIR prepared NPZ "
-            "with the selected LFA count, pre-center line count, and TR."
+    return expected_ti_fill_ms
+
+
+def _run_preparation_wait(
+    prepared: PreparedParticles, wait_ms: float, config: BSSFPConfig
+) -> np.ndarray:
+    """Simulate the zero-gradient wait before T2STIR bSSFP preparation."""
+    if wait_ms < 0.0 or not np.isfinite(wait_ms):
+        raise ValueError("wait_ms must be finite and non-negative.")
+    initial_magnetization = np.asarray(prepared.magnetization, dtype=np.complex64)
+    if wait_ms == 0.0:
+        return initial_magnetization.copy()
+
+    time_grid_ms = np.asarray((0.0, wait_ms), dtype=np.float32)
+    rf = np.zeros((1, time_grid_ms.size), dtype=np.complex64)
+    gradients = np.zeros((1, time_grid_ms.size, 3), dtype=np.float32)
+    operator = cmrsim.bloch.GeneralBlochOperator(
+        name="t2stir_bssfp_ti_fill",
+        gamma=config.gamma_rad_per_ms_mt,
+        time_grid=tf.constant(time_grid_ms, dtype=tf.float32),
+        rf_waveforms=tf.constant(rf, dtype=tf.complex64),
+        gradient_waveforms=tf.constant(gradients, dtype=tf.float32),
+        device=config.device,
+    )
+    output_chunks: list[np.ndarray] = []
+    for start in range(0, prepared.T1.size, config.batch_size):
+        stop = min(start + config.batch_size, prepared.T1.size)
+        magnetization, _ = operator(
+            initial_position=tf.constant(
+                prepared.initial_position[start:stop], dtype=tf.float32
+            ),
+            magnetization=tf.constant(
+                initial_magnetization[start:stop], dtype=tf.complex64
+            ),
+            T1=tf.constant(prepared.T1[start:stop], dtype=tf.float32),
+            T2=tf.constant(prepared.T2[start:stop], dtype=tf.float32),
+            M0=tf.constant(prepared.M0[start:stop], dtype=tf.float32),
         )
-    if not np.isclose(
-        prepared.ti_fill_ms, prepared.wait_duration_ms, rtol=0.0, atol=0.02
-    ):
-        raise ValueError("NPZ ti_fill_ms and wait_duration_ms metadata disagree.")
+        output_chunks.append(
+            np.asarray(magnetization.numpy(), dtype=np.complex64).reshape(-1, 3)
+        )
+    return np.concatenate(output_chunks, axis=0)
 
 
 def _build_lfa_waveforms(
@@ -379,9 +418,16 @@ def _build_readout_waveforms(
 
 
 def _run_lfa_train(
-    prepared: PreparedParticles, config: BSSFPConfig
+    prepared: PreparedParticles,
+    config: BSSFPConfig,
+    initial_magnetization: np.ndarray | None = None,
 ) -> np.ndarray:
     time_grid_ms, rf, gradients = _build_lfa_waveforms(config)
+    if initial_magnetization is None:
+        initial_magnetization = prepared.magnetization
+    initial_magnetization = np.asarray(initial_magnetization, dtype=np.complex64)
+    if initial_magnetization.shape != (prepared.T1.size, 3):
+        raise ValueError("initial_magnetization must have shape (N, 3).")
     operator = cmrsim.bloch.GeneralBlochOperator(
         name="t2stir_bssfp_lfa",
         gamma=config.gamma_rad_per_ms_mt,
@@ -398,7 +444,7 @@ def _run_lfa_train(
                 prepared.initial_position[start:stop], dtype=tf.float32
             ),
             magnetization=tf.constant(
-                prepared.magnetization[start:stop], dtype=tf.complex64
+                initial_magnetization[start:stop], dtype=tf.complex64
             ),
             T1=tf.constant(prepared.T1[start:stop], dtype=tf.float32),
             T2=tf.constant(prepared.T2[start:stop], dtype=tf.float32),
@@ -537,14 +583,22 @@ def run_bssfp_readout(
     """Run LFA catalysis and a linearly ordered, single-shot bSSFP readout."""
     config.validate()
     prepared = load_prepared_particles(npz_path)
-    _validate_preparation_timing(prepared, config)
+    wait_duration_ms = _get_pre_readout_wait_ms(prepared, config)
     tissue_labels = _load_phantom_grid(phantom_path, prepared, config)
 
-    lfa_magnetization = _run_lfa_train(prepared, config)
+    if prepared.mode == "T2STIR":
+        initial_magnetization = _run_preparation_wait(
+            prepared, wait_duration_ms, config
+        )
+    else:
+        initial_magnetization = prepared.magnetization
+    lfa_magnetization = _run_lfa_train(
+        prepared, config, initial_magnetization
+    )
     kspace, _ = _run_readout(prepared, lfa_magnetization, config)
     image = reconstruct_image(kspace)
     center_sample_time_ms = (
-        prepared.wait_duration_ms
+        wait_duration_ms
         + config.n_lfa_pulses * config.tr_ms
         + config.n_lines_before_center * config.tr_ms
         + config.te_ms
@@ -568,7 +622,7 @@ def run_bssfp_readout(
         center_sample_time_ms=center_sample_time_ms,
         center_sample_offset_ms=center_sample_offset_ms,
         ti_fat_ms=prepared.ti_fat_ms,
-        wait_duration_ms=prepared.wait_duration_ms,
+        wait_duration_ms=wait_duration_ms,
         te_prep_ms=prepared.te_prep_ms,
         mode=prepared.mode,
         config=config,
@@ -605,6 +659,7 @@ def save_result(
         fov_x_mm=np.float32(result.config.fov_x_mm),
         fov_y_mm=np.float32(result.config.fov_y_mm),
         phase_encoding_order=np.asarray(result.config.phase_encoding_order),
+        n_phase_encode_lines=np.int32(result.config.n_phase_encode_lines),
     )
     return path
 
@@ -770,13 +825,20 @@ def save_timing_figure(
     axis.set_yticks((12, 29), ("Readout echoes", "Preparation timing"))
     axis.set_xlabel(f"Time after the end of {result.mode} preparation (ms)")
     if result.mode == "T2STIR":
-        axis.set_title("T2STIR-bSSFP timing: TI_fill is already in the input NPZ")
+        axis.set_title("T2STIR-bSSFP timing: calculated TI_fill before LFA")
     else:
         axis.set_title("T2p-bSSFP timing: baseline has no post-preparation wait")
     axis.set_xlim(0.0, line_sample_times_ms[-1] + config.tr_ms)
     axis.grid(axis="x", alpha=0.25)
     legend_handles = [
-        Patch(facecolor="lightgray", label="Post-preparation wait in NPZ"),
+        Patch(
+            facecolor="lightgray",
+            label=(
+                "Calculated TI_fill"
+                if result.mode == "T2STIR"
+                else "Saved post-preparation wait"
+            ),
+        ),
         Patch(facecolor="steelblue", label="LFA train"),
         Line2D(
             [0],
@@ -903,12 +965,239 @@ def save_comparison_figure(
         f"{t2stir_result.center_sample_time_ms:.2f} ms after preparation.\n"
         f"T2p center sample: {t2p_result.center_sample_time_ms:.2f} ms "
         "after preparation.\n"
+        "T2STIR TI_fill is calculated from its readout settings.\n"
         "T2p uses its saved zero-wait baseline; no TI_fill is added.\n"
         "Differences include the distinct preparation-to-readout delays.",
         va="top",
         transform=axes[1, 1].transAxes,
     )
     fig.suptitle("T2STIR-bSSFP vs T2p-bSSFP")
+    fig.savefig(path, dpi=180, bbox_inches="tight")
+    plt.close(fig)
+    return path
+
+
+def save_phase_line_comparison_figure(
+    results: Sequence[BSSFPReadoutResult],
+    output_path: str | Path,
+) -> Path:
+    """Save shared-scale T2STIR images and signal summaries across line counts."""
+    if len(results) < 2:
+        raise ValueError("At least two readout results are required.")
+    if any(result.mode != "T2STIR" for result in results):
+        raise ValueError("Phase-line comparison requires T2STIR readout results.")
+    line_counts = [result.config.n_phase_encode_lines for result in results]
+    if len(set(line_counts)) != len(line_counts):
+        raise ValueError("Each comparison result must use a unique line count.")
+
+    reference_config = results[0].config
+    for result in results:
+        config = result.config
+        if (
+            replace(
+                config,
+                n_phase_encode_lines=reference_config.n_phase_encode_lines,
+                n_lines_before_center=reference_config.n_lines_before_center,
+            )
+            != reference_config
+        ):
+            raise ValueError(
+                "Comparison results must share all settings except phase-line "
+                "count and lines before center."
+            )
+        if result.image_magnitude.shape != (
+            config.n_phase_encode_lines,
+            config.n_readout_samples,
+        ):
+            raise ValueError("Image shape does not match its readout settings.")
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    extent = (
+        -reference_config.fov_x_mm / 2.0,
+        reference_config.fov_x_mm / 2.0,
+        -reference_config.fov_y_mm / 2.0,
+        reference_config.fov_y_mm / 2.0,
+    )
+    def area_normalized_magnitude(result: BSSFPReadoutResult) -> np.ndarray:
+        pixel_area_mm2 = (
+            result.config.fov_x_mm
+            / result.config.n_readout_samples
+            * result.config.fov_y_mm
+            / result.config.n_phase_encode_lines
+        )
+        return result.image_magnitude / pixel_area_mm2
+
+    display_images = [area_normalized_magnitude(result) for result in results]
+    vmax = max(float(np.max(image)) for image in display_images)
+    fig = plt.figure(
+        figsize=(6.0 * len(results), 9.0),
+        constrained_layout=True,
+    )
+    grid = fig.add_gridspec(
+        2,
+        len(results),
+        height_ratios=(1.35, 1.0),
+    )
+    image_axes = [
+        fig.add_subplot(grid[0, index]) for index in range(len(results))
+    ]
+    signal_axis = fig.add_subplot(grid[1, :])
+    tissue_names = {
+        1: "LV blood",
+        2: "Normal myocardium",
+        3: "Edema",
+        4: "Fat",
+    }
+    image_plots = []
+    for axis, result, display_image in zip(
+        image_axes, results, display_images, strict=True
+    ):
+        config = result.config
+        image_plots.append(
+            axis.imshow(
+                display_image,
+                origin="lower",
+                extent=extent,
+                interpolation="nearest",
+                cmap="gray",
+                vmin=0.0,
+                vmax=vmax,
+                aspect="equal",
+            )
+        )
+        pixel_x_mm = config.fov_x_mm / config.n_readout_samples
+        pixel_y_mm = config.fov_y_mm / config.n_phase_encode_lines
+        axis.set_title(
+            f"{config.n_phase_encode_lines} phase lines "
+            f"({pixel_x_mm:.2f} x {pixel_y_mm:.2f} mm pixels)\n"
+            f"TI_fill {result.wait_duration_ms:.2f} ms"
+        )
+        axis.set_xlabel("x (mm)")
+        axis.set_ylabel("y (mm)")
+    fig.colorbar(
+        image_plots[0],
+        ax=image_axes,
+        label="Area-normalized magnitude (a.u./mm^2)",
+        shrink=0.85,
+    )
+
+    x_positions = np.arange(len(tissue_names), dtype=np.float64)
+    width = 0.8 / len(results)
+    colors = plt.get_cmap("viridis")(np.linspace(0.12, 0.88, len(results)))
+    for result_index, (result, color) in enumerate(zip(results, colors, strict=True)):
+        offset = (result_index - (len(results) - 1) / 2.0) * width
+        means = [
+            float(
+                np.mean(
+                    display_images[result_index][result.tissue_labels == label]
+                )
+            )
+            if np.any(result.tissue_labels == label)
+            else 0.0
+            for label in tissue_names
+        ]
+        signal_axis.bar(
+            x_positions + offset,
+            means,
+            width,
+            label=f"{result.config.n_phase_encode_lines} lines",
+            color=color,
+        )
+    signal_axis.set_xticks(
+        x_positions,
+        list(tissue_names.values()),
+        rotation=15,
+        ha="right",
+    )
+    signal_axis.set_ylabel("Mean magnitude / pixel area (a.u./mm^2)")
+    signal_axis.set_title("Mean signal by tissue")
+    signal_axis.legend()
+    fig.suptitle("T2STIR-bSSFP phase-encode resolution comparison")
+    fig.savefig(path, dpi=180, bbox_inches="tight")
+    plt.close(fig)
+    return path
+
+
+def compute_tissue_contrast_ratios(
+    result: BSSFPReadoutResult,
+) -> dict[str, float]:
+    """Compute tissue mean-signal ratios; these are not noise-normalized CNRs."""
+    if result.mode != "T2STIR":
+        raise ValueError("Tissue contrast ratios require a T2STIR result.")
+    if result.image_magnitude.shape != result.tissue_labels.shape:
+        raise ValueError("Image and tissue-label grids must have matching shapes.")
+
+    labels = {
+        "normal myocardium": 2,
+        "edema": 3,
+        "fat": 4,
+        "blood": 1,
+    }
+    means = {}
+    for tissue, label in labels.items():
+        mask = result.tissue_labels == label
+        if not np.any(mask):
+            raise ValueError(f"No pixels are available for tissue {tissue!r}.")
+        means[tissue] = float(np.mean(result.image_magnitude[mask]))
+    normal_signal = means["normal myocardium"]
+    if normal_signal <= 0.0:
+        raise ValueError("Normal-myocardium mean signal must be positive.")
+    return {
+        "Edema / normal myocardium": means["edema"] / normal_signal,
+        "Fat / normal myocardium": means["fat"] / normal_signal,
+        "Blood / normal myocardium": means["blood"] / normal_signal,
+    }
+
+
+def save_phase_line_contrast_figure(
+    results: Sequence[BSSFPReadoutResult],
+    output_path: str | Path,
+) -> Path:
+    """Save tissue signal ratios for each T2STIR phase-line configuration."""
+    if len(results) < 2:
+        raise ValueError("At least two readout results are required.")
+    if any(result.mode != "T2STIR" for result in results):
+        raise ValueError("Contrast comparison requires T2STIR readout results.")
+    line_counts = [result.config.n_phase_encode_lines for result in results]
+    if len(set(line_counts)) != len(line_counts):
+        raise ValueError("Each comparison result must use a unique line count.")
+
+    metrics = [compute_tissue_contrast_ratios(result) for result in results]
+    metric_names = tuple(metrics[0])
+    if any(tuple(item) != metric_names for item in metrics[1:]):
+        raise ValueError("Contrast metrics must match across results.")
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    positions = np.arange(len(metric_names), dtype=np.float64)
+    width = 0.8 / len(results)
+    colors = plt.get_cmap("viridis")(np.linspace(0.12, 0.88, len(results)))
+    fig, axis = plt.subplots(figsize=(11, 6), constrained_layout=True)
+    for result_index, (result, values, color) in enumerate(
+        zip(results, metrics, colors, strict=True)
+    ):
+        offset = (result_index - (len(results) - 1) / 2.0) * width
+        bars = axis.bar(
+            positions + offset,
+            [values[name] for name in metric_names],
+            width,
+            label=f"{result.config.n_phase_encode_lines} lines",
+            color=color,
+        )
+        axis.bar_label(bars, fmt="%.2f", padding=2, fontsize=8)
+    axis.axhline(1.0, color="black", linestyle="--", linewidth=1.0, alpha=0.6)
+    axis.set_xticks(positions, metric_names, rotation=12, ha="right")
+    axis.set_ylabel("Mean signal ratio (unitless)")
+    axis.set_title("Mean signal ratios (not CNR)")
+    axis.legend(title="Phase-encode lines")
+    fig.suptitle("T2STIR-bSSFP tissue contrast by phase-line count")
     fig.savefig(path, dpi=180, bbox_inches="tight")
     plt.close(fig)
     return path
@@ -924,4 +1213,7 @@ __all__ = [
     "save_overview_figure",
     "save_timing_figure",
     "save_comparison_figure",
+    "save_phase_line_comparison_figure",
+    "compute_tissue_contrast_ratios",
+    "save_phase_line_contrast_figure",
 ]

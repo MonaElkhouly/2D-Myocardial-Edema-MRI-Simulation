@@ -11,6 +11,9 @@ from .readout import (
     save_result,
     save_timing_figure,
     save_comparison_figure,
+    save_phase_line_comparison_figure,
+    compute_tissue_contrast_ratios,
+    save_phase_line_contrast_figure,
 )
 
 __all__ = [
@@ -25,4 +28,7 @@ __all__ = [
     "save_result",
     "save_timing_figure",
     "save_comparison_figure",
+    "save_phase_line_comparison_figure",
+    "compute_tissue_contrast_ratios",
+    "save_phase_line_contrast_figure",
 ]

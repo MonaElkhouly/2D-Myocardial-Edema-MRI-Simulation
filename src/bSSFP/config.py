@@ -5,7 +5,6 @@ from pathlib import Path
 
 from src.T2STIR.config import (
     DEFAULT_DEVICE,
-    DEFAULT_N_LINES_BEFORE_CENTER,
     DEFAULT_R_LFA,
     DEFAULT_TE_BSSFP_MS,
     DEFAULT_TR_BSSFP_MS,
@@ -19,7 +18,7 @@ DEFAULT_PREPARED_PARTICLES_PATH = (
     / "src"
     / "T2STIR"
     / "phase4_t2stir_outputs"
-    / "t2stir_prepared_tifill.npz"
+    / "t2stir_prepared_baseline.npz"
 )
 DEFAULT_T2P_PREPARED_PARTICLES_PATH = (
     PROJECT_ROOT
@@ -45,6 +44,7 @@ DEFAULT_LFA_FLIP_ANGLES_DEG: tuple[float, ...] = tuple(
 DEFAULT_RF_PHASE_CYCLE_DEG: tuple[float, ...] = (0.0, 180.0)
 DEFAULT_PHASE_ENCODING_ORDER: str = "linear"
 DEFAULT_READOUT_SAMPLES: int = 128
+DEFAULT_N_LINES_BEFORE_CENTER: int = 32
 DEFAULT_PHASE_ENCODING_LINES: int = 2 * DEFAULT_N_LINES_BEFORE_CENTER
 DEFAULT_FOV_X_MM: float = 200.0
 DEFAULT_FOV_Y_MM: float = 200.0

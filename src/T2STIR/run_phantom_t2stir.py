@@ -22,6 +22,7 @@ from src.T2STIR import (  # noqa: E402
     LABEL_FAT,
     LABEL_LV_BLOOD,
     LABEL_NORMAL_MYO,
+    PROJECT_ROOT,
     build_t2stir_waveforms,
     load_phantom_particles,
     run_t2stir_preparation,
@@ -295,6 +296,11 @@ def main() -> None:
         wait_ms=None,
         use_ti_fill=True,
     )
+    t2stir_baseline = run_t2stir_preparation(
+        **common,
+        mode="T2STIR",
+        wait_ms=0.0,
+    )
     t2p = run_t2stir_preparation(
         **common,
         mode="T2p",
@@ -303,6 +309,7 @@ def main() -> None:
 
     _print_summary("T2STIR at TI_fat (standalone fat-null state)", t2stir_fatnull)
     _print_summary("T2STIR at TI_fill (Phase 5/6 handoff)", t2stir_tifill)
+    _print_summary("T2STIR baseline (no post-preparation wait)", t2stir_baseline)
     _print_summary("T2p baseline (no post-preparation wait)", t2p)
 
     fatnull_path = save_prepared_particles(
@@ -310,6 +317,9 @@ def main() -> None:
     )
     tifill_path = save_prepared_particles(
         t2stir_tifill, DEFAULT_OUTPUT_DIR / "t2stir_prepared_tifill.npz"
+    )
+    t2stir_baseline_path = save_prepared_particles(
+        t2stir_baseline, DEFAULT_OUTPUT_DIR / "t2stir_prepared_baseline.npz"
     )
     t2p_path = save_prepared_particles(
         t2p, DEFAULT_OUTPUT_DIR / "t2p_prepared_baseline.npz"
@@ -329,11 +339,12 @@ def main() -> None:
     for path in (
         fatnull_path,
         tifill_path,
+        t2stir_baseline_path,
         t2p_path,
         waveform_figure,
         phantom_figure,
     ):
-        print(path)
+        print(path.relative_to(PROJECT_ROOT))
 
 
 if __name__ == "__main__":

@@ -14,12 +14,15 @@ from src.bSSFP.config import (
     DEFAULT_T2P_PREPARED_PARTICLES_PATH,
 )
 from src.bSSFP.readout import (
+    BSSFPReadoutResult,
     PreparedParticles,
     _build_lfa_waveforms,
     _build_readout_waveforms,
+    _get_pre_readout_wait_ms,
     _run_lfa_train,
+    _run_preparation_wait,
     _run_readout,
-    _validate_preparation_timing,
+    compute_tissue_contrast_ratios,
     load_prepared_particles,
     reconstruct_image,
 )
@@ -29,22 +32,35 @@ class BSSFPReadoutTests(unittest.TestCase):
     def test_default_settings_match_paper_timing_and_linear_center(self) -> None:
         DEFAULT_CONFIG.validate()
         self.assertEqual(DEFAULT_CONFIG.n_lfa_pulses, 10)
-        self.assertEqual(DEFAULT_CONFIG.n_lines_before_center, 22)
-        self.assertEqual(DEFAULT_CONFIG.n_phase_encode_lines, 44)
+        self.assertEqual(DEFAULT_CONFIG.n_lines_before_center, 32)
+        self.assertEqual(DEFAULT_CONFIG.n_phase_encode_lines, 64)
         self.assertAlmostEqual(DEFAULT_CONFIG.tr_ms, 2.6)
         self.assertAlmostEqual(DEFAULT_CONFIG.te_ms, 1.3)
 
     def test_prepared_npz_timing_matches_readout_configuration(self) -> None:
         prepared = load_prepared_particles()
-        _validate_preparation_timing(prepared, DEFAULT_CONFIG)
+        wait_ms = _get_pre_readout_wait_ms(prepared, DEFAULT_CONFIG)
         self.assertEqual(prepared.mode, "T2STIR")
+        self.assertEqual(prepared.wait_duration_ms, 0.0)
+        self.assertAlmostEqual(wait_ms, 16.25988, places=4)
         self.assertEqual(prepared.T1.size, prepared.tissue_labels.size)
+
+    def test_fill_time_tracks_readout_center_lines(self) -> None:
+        prepared = load_prepared_particles()
+        config = replace(
+            DEFAULT_CONFIG,
+            n_lines_before_center=32,
+            n_phase_encode_lines=64,
+        )
+        self.assertAlmostEqual(
+            _get_pre_readout_wait_ms(prepared, config), 16.25988, places=4
+        )
 
     def test_t2p_baseline_keeps_its_zero_wait(self) -> None:
         prepared = load_prepared_particles(DEFAULT_T2P_PREPARED_PARTICLES_PATH)
-        _validate_preparation_timing(prepared, DEFAULT_CONFIG)
         self.assertEqual(prepared.mode, "T2p")
         self.assertEqual(prepared.wait_duration_ms, 0.0)
+        self.assertEqual(_get_pre_readout_wait_ms(prepared, DEFAULT_CONFIG), 0.0)
         self.assertAlmostEqual(prepared.ti_fill_ms, 42.25988, places=4)
 
     def test_lfa_and_readout_waveform_shapes(self) -> None:
@@ -106,7 +122,7 @@ class BSSFPReadoutTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "n_phase_encode_lines // 2"):
             config.validate()
 
-    def test_mismatched_prepared_timing_is_rejected(self) -> None:
+    def test_t2stir_state_with_baked_wait_is_rejected(self) -> None:
         prepared = PreparedParticles(
             initial_position=np.zeros((1, 3), dtype=np.float32),
             magnetization=np.zeros((1, 3), dtype=np.complex64),
@@ -120,8 +136,8 @@ class BSSFPReadoutTests(unittest.TestCase):
             ti_fill_ms=40.0,
             mode="T2STIR",
         )
-        with self.assertRaisesRegex(ValueError, "Regenerate"):
-            _validate_preparation_timing(prepared, DEFAULT_CONFIG)
+        with self.assertRaisesRegex(ValueError, "zero-wait prepared baseline"):
+            _get_pre_readout_wait_ms(prepared, DEFAULT_CONFIG)
 
     def test_negative_t2p_wait_is_rejected(self) -> None:
         prepared = PreparedParticles(
@@ -138,7 +154,49 @@ class BSSFPReadoutTests(unittest.TestCase):
             mode="T2p",
         )
         with self.assertRaisesRegex(ValueError, "non-negative"):
-            _validate_preparation_timing(prepared, DEFAULT_CONFIG)
+            _get_pre_readout_wait_ms(prepared, DEFAULT_CONFIG)
+
+    def test_ti_fill_wait_updates_magnetization(self) -> None:
+        prepared = PreparedParticles(
+            initial_position=np.zeros((1, 3), dtype=np.float32),
+            magnetization=np.array(
+                [[0.0j, 0.0j, 0.5 + 0.0j]], dtype=np.complex64
+            ),
+            T1=np.array([1000.0], dtype=np.float32),
+            T2=np.array([50.0], dtype=np.float32),
+            M0=np.ones(1, dtype=np.float32),
+            tissue_labels=np.ones(1, dtype=np.uint8),
+            te_prep_ms=60.0,
+            wait_duration_ms=0.0,
+            ti_fat_ms=125.46,
+            ti_fill_ms=42.26,
+            mode="T2STIR",
+        )
+        waited = _run_preparation_wait(prepared, 10.0, DEFAULT_CONFIG)
+        expected_mz = 1.0 - 0.5 * np.exp(-10.0 / 1000.0)
+        self.assertAlmostEqual(float(waited[0, 2].real), expected_mz, places=4)
+        self.assertGreater(float(waited[0, 2].real), 0.5)
+
+    def test_tissue_contrast_ratios_compare_each_tissue_to_normal(self) -> None:
+        result = BSSFPReadoutResult(
+            kspace=np.zeros((1, 4), dtype=np.complex64),
+            image_complex=np.zeros((1, 4), dtype=np.complex64),
+            image_magnitude=np.array([[2.0, 4.0, 6.0, 8.0]], dtype=np.float32),
+            tissue_labels=np.array([[1, 2, 3, 4]], dtype=np.uint8),
+            kx_cycles_per_m=np.zeros(4, dtype=np.float32),
+            ky_cycles_per_m=np.zeros(1, dtype=np.float32),
+            center_sample_time_ms=0.0,
+            center_sample_offset_ms=0.0,
+            ti_fat_ms=0.0,
+            wait_duration_ms=0.0,
+            te_prep_ms=60.0,
+            mode="T2STIR",
+            config=DEFAULT_CONFIG,
+        )
+        ratios = compute_tissue_contrast_ratios(result)
+        self.assertAlmostEqual(ratios["Edema / normal myocardium"], 1.5)
+        self.assertAlmostEqual(ratios["Fat / normal myocardium"], 2.0)
+        self.assertAlmostEqual(ratios["Blood / normal myocardium"], 0.5)
 
     def test_reconstruction_preserves_a_centered_point(self) -> None:
         image = np.zeros((4, 8), dtype=np.complex64)
@@ -165,13 +223,18 @@ class BSSFPReadoutTests(unittest.TestCase):
             M0=np.ones(1, dtype=np.float32),
             tissue_labels=np.ones(1, dtype=np.uint8),
             te_prep_ms=60.0,
-            wait_duration_ms=100.0,
+            wait_duration_ms=0.0,
             ti_fat_ms=100.0 + (2 + 2) * config.tr_ms,
             ti_fill_ms=100.0,
             mode="T2STIR",
         )
-        _validate_preparation_timing(prepared, config)
-        lfa_magnetization = _run_lfa_train(prepared, config)
+        wait_ms = _get_pre_readout_wait_ms(prepared, config)
+        initial_magnetization = _run_preparation_wait(
+            prepared, wait_ms, config
+        )
+        lfa_magnetization = _run_lfa_train(
+            prepared, config, initial_magnetization
+        )
         kspace, final_magnetization = _run_readout(
             prepared, lfa_magnetization, config
         )

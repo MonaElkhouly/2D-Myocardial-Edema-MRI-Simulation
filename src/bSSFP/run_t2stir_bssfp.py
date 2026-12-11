@@ -55,10 +55,15 @@ def main() -> None:
         f"{DEFAULT_CONFIG.n_phase_encode_lines}"
     )
     for result in (t2stir_result, t2p_result):
+        wait_label = (
+            "applied TI_fill"
+            if result.mode == "T2STIR"
+            else "saved wait"
+        )
         print(
             f"{result.mode} center sample: "
             f"{result.center_sample_time_ms:.3f} ms after preparation "
-            f"(saved wait={result.wait_duration_ms:.3f} ms)"
+            f"({wait_label}={result.wait_duration_ms:.3f} ms)"
         )
     print(f"Saved T2STIR result: {t2stir_result_path.relative_to(PROJECT_ROOT)}")
     print(f"Saved T2p result: {t2p_result_path.relative_to(PROJECT_ROOT)}")
