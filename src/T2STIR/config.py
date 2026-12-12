@@ -33,7 +33,7 @@ TANH_XI: float = 3.0
 TAN_KAPPA: float = float(np.arctan(5.0))
 DEFAULT_B1_MAX_MT: float = 0.025
 DEFAULT_TE_PREP_MS: float = 60.0
-PHASE7_TE_PREP_GRID_MS: tuple[float, ...] = (
+TE_PREP_OPTIMIZATION_GRID_MS: tuple[float, ...] = (
     40.0,
     45.0,
     50.0,
@@ -111,7 +111,7 @@ __all__ = [
     "TAN_KAPPA",
     "DEFAULT_B1_MAX_MT",
     "DEFAULT_TE_PREP_MS",
-    "PHASE7_TE_PREP_GRID_MS",
+    "TE_PREP_OPTIMIZATION_GRID_MS",
     "PHASE_OFFSETS_T2P_RAD",
     "PHASE_OFFSETS_T2STIR_RAD",
     "PHASE_OFFSETS_BY_MODE_RAD",
