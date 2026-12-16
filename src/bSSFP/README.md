@@ -97,16 +97,45 @@ reconstruction, and tissue-wise signal reporting with one command from the
 repository root:
 
 ```powershell
-.\.venv311\Scripts\python.exe .\src\phase6_full_sequence.py
+.\.venv311\Scripts\python.exe .\src\full_sequence_pipeline.py
 ```
 
-The runner reuses the Phase 4 preparation and Phase 5 readout implementations.
-It writes the prepared particle state, reconstructed image/k-space, overview
-and timing figures, and tissue signal CSV under `src/phase6_outputs/`. The
-reported edema and fat checks are directional physical-trend checks, not
-quantitative agreement with published measurements. Signals use normalized
-`M0=1` and omit coil sensitivity, noise, cardiac motion, and patient data, so
-they are relative signal values rather than CNR or clinical predictions.
+The runner exposes `FullSequenceConfig` and `run_full_sequence` for repeated
+parameterized runs from Python. The bSSFP settings are supplied as a
+`BSSFPConfig`; `TI_fat` and `TI_fill` are derived from `TEprep`, LFA count,
+lines before k-space center, and TR. The default configuration writes prepared
+particles, reconstructed image/k-space, overview and timing figures, tissue
+signals, simulated-noise data, and a JSON configuration record under
+`src/phase6_outputs/`. Set `output_dir=None` to run a configuration without
+retaining output files, which is useful for Phase 7 parameter sweeps.
+
+Example: change phase-encode resolution without editing `TI_fill`:
+
+```python
+from dataclasses import replace
+
+from src.bSSFP.config import DEFAULT_CONFIG
+from src.full_sequence_pipeline import FullSequenceConfig, run_full_sequence
+
+readout = replace(
+    DEFAULT_CONFIG,
+    n_phase_encode_lines=76,
+    n_lines_before_center=38,
+)
+result = run_full_sequence(
+    FullSequenceConfig(bssfp_config=readout, output_dir=None)
+)
+print(result.config.ti_fill_ms, result.cnr_edema_normal)
+```
+
+Changing `n_lfa_pulses` also requires a matching `lfa_flip_angles_deg` schedule.
+
+The pipeline reports edema/normal and fat/normal signal ratios and a simulated
+edema/normal CNR. CNR uses independent Gaussian noise added to the complex
+image; its sigma and seed are configurable and are assumptions, not measured
+scanner noise. Signals use normalized `M0=1` and omit coil sensitivity, motion,
+and patient data, so they are relative simulation results, not clinical
+predictions.
 
 This is an idealized simulation: it does not yet include coil sensitivity,
 noise, cardiac motion, or spatially varying B0/B1. The output image has only
