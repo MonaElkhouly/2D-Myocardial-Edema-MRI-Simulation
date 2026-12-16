@@ -197,6 +197,10 @@ class BSSFPReadoutTests(unittest.TestCase):
         self.assertAlmostEqual(ratios["Edema / normal myocardium"], 1.5)
         self.assertAlmostEqual(ratios["Fat / normal myocardium"], 2.0)
         self.assertAlmostEqual(ratios["Blood / normal myocardium"], 0.5)
+        t2p_ratios = compute_tissue_contrast_ratios(
+            replace(result, mode="T2p")
+        )
+        self.assertEqual(t2p_ratios, ratios)
 
     def test_reconstruction_preserves_a_centered_point(self) -> None:
         image = np.zeros((4, 8), dtype=np.complex64)

@@ -90,11 +90,11 @@ Because T2STIR applies calculated `TI_fill` and the T2p baseline has no wait,
 image differences reflect both preparation contrast and elapsed-time effects;
 this is not a timing-matched isolation of the preparation modules.
 
-## Phase 6 — End-to-end T2STIR-bSSFP pipeline
+## Phase 6 — End-to-end T2STIR/T2p-bSSFP pipeline
 
-Run the full Phase 2 phantom through T2STIR preparation, bSSFP readout, image
-reconstruction, and tissue-wise signal reporting with one command from the
-repository root:
+Run the full Phase 2 phantom through the selected preparation, bSSFP readout,
+image reconstruction, and tissue-wise signal reporting with one command from
+the repository root:
 
 ```powershell
 .\.venv311\Scripts\python.exe .\src\full_sequence_pipeline.py
@@ -102,12 +102,13 @@ repository root:
 
 The runner exposes `FullSequenceConfig` and `run_full_sequence` for repeated
 parameterized runs from Python. The bSSFP settings are supplied as a
-`BSSFPConfig`; `TI_fat` and `TI_fill` are derived from `TEprep`, LFA count,
-lines before k-space center, and TR. The default configuration writes prepared
-particles, reconstructed image/k-space, overview and timing figures, tissue
-signals, simulated-noise data, and a JSON configuration record under
-`src/phase6_outputs/`. Set `output_dir=None` to run a configuration without
-retaining output files, which is useful for Phase 7 parameter sweeps.
+`BSSFPConfig`. `preparation_mode` accepts `"T2STIR"` (the default) or `"T2p"`.
+T2STIR derives `TI_fat` and `TI_fill` from `TEprep`, LFA count, lines before
+k-space center, and TR. T2p has no T2STIR fat-nulling wait and does not apply
+`TI_fill`. Each mode saves to separate output filenames under
+`src/phase6_outputs/`, so a T2p run does not replace T2STIR results. Set
+`output_dir=None` to run a configuration without retaining output files, which
+is useful for Phase 7 parameter sweeps.
 
 Example: change phase-encode resolution without editing `TI_fill`:
 
@@ -129,6 +130,14 @@ print(result.config.ti_fill_ms, result.cnr_edema_normal)
 ```
 
 Changing `n_lfa_pulses` also requires a matching `lfa_flip_angles_deg` schedule.
+
+Select T2p preparation with:
+
+```python
+result = run_full_sequence(
+    FullSequenceConfig(preparation_mode="T2p", output_dir=None)
+)
+```
 
 The pipeline reports edema/normal and fat/normal signal ratios and a simulated
 edema/normal CNR. CNR uses independent Gaussian noise added to the complex
