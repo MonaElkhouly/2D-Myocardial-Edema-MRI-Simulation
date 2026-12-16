@@ -1,5 +1,6 @@
 """Run Phase 4 preparations on the full Phase 2 phantom and save outputs."""
 
+import argparse
 from pathlib import Path
 import sys
 
@@ -15,9 +16,13 @@ if __package__ in (None, ""):
 
 from src.T2STIR import (  # noqa: E402
     DEFAULT_B1_MAX_MT,
+    DEFAULT_N_LINES_BEFORE_CENTER,
     DEFAULT_OUTPUT_DIR,
     DEFAULT_PHANTOM_PARTICLES_PATH,
+    DEFAULT_R_LFA,
+    DEFAULT_SPOILER_DURATION_MS,
     DEFAULT_TE_PREP_MS,
+    DEFAULT_TR_BSSFP_MS,
     LABEL_EDEMA,
     LABEL_FAT,
     LABEL_LV_BLOOD,
@@ -120,9 +125,9 @@ def _print_summary(name: str, result) -> None:
     print(f"|edema Mz| / |normal Mz| contrast ratio: {ratio:.4f}")
 
 
-def _save_waveform_figure(output_path: Path) -> None:
+def _save_waveform_figure(output_path: Path, te_prep_ms: float) -> None:
     sequence = build_t2stir_waveforms(
-        te_prep_ms=DEFAULT_TE_PREP_MS,
+        te_prep_ms=te_prep_ms,
         wait_ms=0.0,
         include_spoiler=True,
         compact_delays=False,
@@ -264,7 +269,39 @@ def _save_phantom_figure(
     plt.close(fig)
 
 
-def main() -> None:
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Simulate Phase 4 T2STIR and T2p preparations."
+    )
+    parser.add_argument(
+        "--te-prep",
+        type=float,
+        default=DEFAULT_TE_PREP_MS,
+        help="Preparation echo time in ms.",
+    )
+    parser.add_argument(
+        "--n-lines",
+        type=int,
+        default=DEFAULT_N_LINES_BEFORE_CENTER,
+        help="Number of phase-encode lines before k-space center.",
+    )
+    parser.add_argument(
+        "--r-lfa",
+        type=int,
+        default=DEFAULT_R_LFA,
+        help="Number of bSSFP linear-flip-angle preparation pulses.",
+    )
+    parser.add_argument(
+        "--tr-bssfp",
+        type=float,
+        default=DEFAULT_TR_BSSFP_MS,
+        help="bSSFP repetition time in ms.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = _parse_args(argv)
     DEFAULT_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     particles = load_phantom_particles(DEFAULT_PHANTOM_PARTICLES_PATH)
     grid_labels, mask, x_m, y_m = _load_spatial_grid(particles)
@@ -279,10 +316,14 @@ def main() -> None:
 
     common = {
         "particles": particles,
-        "te_prep_ms": DEFAULT_TE_PREP_MS,
+        "te_prep_ms": args.te_prep,
         "include_spoiler": True,
+        "spoiler_duration_ms": DEFAULT_SPOILER_DURATION_MS,
         "compact_delays": True,
         "batch_size": 2048,
+        "r_lfa": args.r_lfa,
+        "n_lines_before_center": args.n_lines,
+        "tr_bssfp_ms": args.tr_bssfp,
     }
     t2stir_fatnull = run_t2stir_preparation(
         **common,
@@ -326,7 +367,7 @@ def main() -> None:
     )
     waveform_figure = DEFAULT_OUTPUT_DIR / "fig1b_t2stir_waveforms.png"
     phantom_figure = DEFAULT_OUTPUT_DIR / "phantom_t2stir_maps.png"
-    _save_waveform_figure(waveform_figure)
+    _save_waveform_figure(waveform_figure, args.te_prep)
     _save_phantom_figure(
         phantom_figure,
         mask,

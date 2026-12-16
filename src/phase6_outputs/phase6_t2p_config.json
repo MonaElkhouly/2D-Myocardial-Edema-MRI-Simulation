@@ -1,0 +1,52 @@
+{
+  "te_prep_ms": 60.0,
+  "bssfp_config": {
+    "n_lfa_pulses": 10,
+    "lfa_flip_angles_deg": [
+      6.0,
+      12.0,
+      18.0,
+      24.0,
+      30.0,
+      36.0,
+      42.0,
+      48.0,
+      54.0,
+      60.0
+    ],
+    "n_lines_before_center": 32,
+    "n_phase_encode_lines": 64,
+    "n_readout_samples": 128,
+    "flip_angle_deg": 60.0,
+    "tr_ms": 2.6,
+    "te_ms": 1.3,
+    "readout_duration_ms": 1.3,
+    "fov_x_mm": 200.0,
+    "fov_y_mm": 200.0,
+    "rf_phase_cycle_deg": [
+      0.0,
+      180.0
+    ],
+    "phase_encoding_order": "linear",
+    "rf_pulse_duration_ms": 0.1,
+    "rf_rise_time_ms": 0.01,
+    "gradient_ramp_ms": 0.05,
+    "gamma_rad_per_ms_mt": 267.522,
+    "off_resonance_hz": 0.0,
+    "device": "CPU:0",
+    "batch_size": 8192
+  },
+  "phantom_particles_path": "src/phantom/phase2_phantom_outputs/cmrsim_particle_inputs.npz",
+  "phantom_grid_path": "src/phantom/phase2_phantom_outputs/cardiac_2d_phantom.npz",
+  "output_dir": "src/phase6_outputs",
+  "include_spoiler": true,
+  "spoiler_duration_ms": 5.0,
+  "spoiler_grad_mt_m": 20.0,
+  "spoiler_axis": "x",
+  "dt_ms": 0.01,
+  "b1_max_mt": 0.025,
+  "off_resonance_hz": 0.0,
+  "noise_sigma_component_au": 0.05,
+  "noise_seed": 42,
+  "preparation_mode": "T2p"
+}

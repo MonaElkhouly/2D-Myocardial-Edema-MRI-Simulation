@@ -473,6 +473,14 @@ def save_prepared_particles(
         ti_fat_ms=np.float32(result.waveforms.timing_plan.ti_fat_ms),
         ti_fill_ms=np.float32(result.waveforms.timing_plan.ti_fill_ms),
         mode=np.asarray(result.waveforms.mode),
+        r_lfa=np.int32(result.waveforms.timing_plan.r_lfa),
+        n_lines_before_center=np.int32(
+            result.waveforms.timing_plan.n_lines_before_center
+        ),
+        tr_bssfp_ms=np.float32(result.waveforms.timing_plan.tr_bssfp_ms),
+        spoiler_duration_ms=np.float32(
+            result.waveforms.spoiler_duration_ms
+        ),
     )
     return path
 

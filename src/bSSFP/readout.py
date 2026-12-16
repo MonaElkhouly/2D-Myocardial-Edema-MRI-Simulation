@@ -8,12 +8,19 @@ import cmrsim
 import matplotlib
 import numpy as np
 import tensorflow as tf
+from cmrsim.bloch.submodules import OffResonance
 
 from .config import (
     BSSFPConfig,
     DEFAULT_CONFIG,
     DEFAULT_PHANTOM_GRID_PATH,
     DEFAULT_PREPARED_PARTICLES_PATH,
+)
+from src.T2STIR.config import (
+    DEFAULT_N_LINES_BEFORE_CENTER,
+    DEFAULT_R_LFA,
+    DEFAULT_SPOILER_DURATION_MS,
+    DEFAULT_TR_BSSFP_MS,
 )
 
 
@@ -32,6 +39,10 @@ class PreparedParticles:
     ti_fat_ms: float
     ti_fill_ms: float
     mode: str
+    r_lfa: int = DEFAULT_R_LFA
+    n_lines_before_center: int = DEFAULT_N_LINES_BEFORE_CENTER
+    tr_bssfp_ms: float = DEFAULT_TR_BSSFP_MS
+    spoiler_duration_ms: float = DEFAULT_SPOILER_DURATION_MS
 
 
 @dataclass(frozen=True)
@@ -63,6 +74,21 @@ def _finite_scalar(name: str, value: np.ndarray) -> float:
     return result
 
 
+def _off_resonance_submodules(
+    config: BSSFPConfig,
+) -> tuple[tuple[OffResonance, ...], float]:
+    if config.off_resonance_hz == 0.0:
+        return (), 0.0
+    gamma_cycles_per_ms_mT = config.gamma_rad_per_ms_mt / (2.0 * np.pi)
+    off_res_mT = config.off_resonance_hz / (
+        1000.0 * gamma_cycles_per_ms_mT
+    )
+    return (
+        (OffResonance(gamma=gamma_cycles_per_ms_mT, device=config.device),),
+        off_res_mT,
+    )
+
+
 def load_prepared_particles(
     npz_path: str | Path = DEFAULT_PREPARED_PARTICLES_PATH,
 ) -> PreparedParticles:
@@ -89,6 +115,16 @@ def load_prepared_particles(
         if missing:
             raise KeyError(f"Missing arrays in prepared particle file: {sorted(missing)}")
         arrays = {key: archive[key] for key in required}
+        optional_metadata = {
+            key: archive[key]
+            for key in (
+                "r_lfa",
+                "n_lines_before_center",
+                "tr_bssfp_ms",
+                "spoiler_duration_ms",
+            )
+            if key in archive.files
+        }
 
     initial_position = np.asarray(arrays["initial_position"], dtype=np.float32)
     magnetization = np.asarray(arrays["magnetization"], dtype=np.complex64)
@@ -158,14 +194,42 @@ def load_prepared_particles(
         ti_fat_ms=_finite_scalar("ti_fat_ms", arrays["ti_fat_ms"]),
         ti_fill_ms=_finite_scalar("ti_fill_ms", arrays["ti_fill_ms"]),
         mode=mode,
+        r_lfa=int(optional_metadata.get("r_lfa", DEFAULT_R_LFA)),
+        n_lines_before_center=int(
+            optional_metadata.get(
+                "n_lines_before_center", DEFAULT_N_LINES_BEFORE_CENTER
+            )
+        ),
+        tr_bssfp_ms=float(
+            optional_metadata.get("tr_bssfp_ms", DEFAULT_TR_BSSFP_MS)
+        ),
+        spoiler_duration_ms=float(
+            optional_metadata.get(
+                "spoiler_duration_ms", DEFAULT_SPOILER_DURATION_MS
+            )
+        ),
     )
 
 
 def _get_pre_readout_wait_ms(
-    prepared: PreparedParticles, config: BSSFPConfig
+    prepared: PreparedParticles,
+    config: BSSFPConfig,
+    ti_fill_override_ms: float | None = None,
 ) -> float:
     if prepared.wait_duration_ms < 0.0:
         raise ValueError("Prepared NPZ wait_duration_ms must be non-negative.")
+    if ti_fill_override_ms is not None:
+        if prepared.mode != "T2STIR":
+            raise ValueError("TI_fill override is only supported for T2STIR.")
+        if not np.isclose(
+            prepared.wait_duration_ms, 0.0, rtol=0.0, atol=0.02
+        ):
+            raise ValueError(
+                "TI_fill override requires a zero-wait T2STIR prepared state."
+            )
+        if not np.isfinite(ti_fill_override_ms) or ti_fill_override_ms < 0.0:
+            raise ValueError("TI_fill override must be finite and non-negative.")
+        return float(ti_fill_override_ms)
     if prepared.mode == "T2p":
         return prepared.wait_duration_ms
     if prepared.mode != "T2STIR":
@@ -202,28 +266,36 @@ def _run_preparation_wait(
     time_grid_ms = np.asarray((0.0, wait_ms), dtype=np.float32)
     rf = np.zeros((1, time_grid_ms.size), dtype=np.complex64)
     gradients = np.zeros((1, time_grid_ms.size, 3), dtype=np.float32)
+    submodules, off_res_mT = _off_resonance_submodules(config)
     operator = cmrsim.bloch.GeneralBlochOperator(
         name="t2stir_bssfp_ti_fill",
         gamma=config.gamma_rad_per_ms_mt,
         time_grid=tf.constant(time_grid_ms, dtype=tf.float32),
         rf_waveforms=tf.constant(rf, dtype=tf.complex64),
         gradient_waveforms=tf.constant(gradients, dtype=tf.float32),
+        submodules=submodules,
         device=config.device,
     )
     output_chunks: list[np.ndarray] = []
     for start in range(0, prepared.T1.size, config.batch_size):
         stop = min(start + config.batch_size, prepared.T1.size)
-        magnetization, _ = operator(
-            initial_position=tf.constant(
+        call_args = {
+            "initial_position": tf.constant(
                 prepared.initial_position[start:stop], dtype=tf.float32
             ),
-            magnetization=tf.constant(
+            "magnetization": tf.constant(
                 initial_magnetization[start:stop], dtype=tf.complex64
             ),
-            T1=tf.constant(prepared.T1[start:stop], dtype=tf.float32),
-            T2=tf.constant(prepared.T2[start:stop], dtype=tf.float32),
-            M0=tf.constant(prepared.M0[start:stop], dtype=tf.float32),
-        )
+            "T1": tf.constant(prepared.T1[start:stop], dtype=tf.float32),
+            "T2": tf.constant(prepared.T2[start:stop], dtype=tf.float32),
+            "M0": tf.constant(prepared.M0[start:stop], dtype=tf.float32),
+        }
+        if off_res_mT != 0.0:
+            call_args["off_res"] = tf.fill(
+                (stop - start, 1),
+                tf.constant(off_res_mT, dtype=tf.float32),
+            )
+        magnetization, _ = operator(**call_args)
         output_chunks.append(
             np.asarray(magnetization.numpy(), dtype=np.complex64).reshape(-1, 3)
         )
@@ -422,34 +494,53 @@ def _run_lfa_train(
     config: BSSFPConfig,
     initial_magnetization: np.ndarray | None = None,
 ) -> np.ndarray:
+    if config.n_lfa_pulses == 0:
+        magnetization = (
+            prepared.magnetization
+            if initial_magnetization is None
+            else initial_magnetization
+        )
+        magnetization = np.asarray(magnetization, dtype=np.complex64)
+        if magnetization.shape != (prepared.T1.size, 3):
+            raise ValueError("initial_magnetization must have shape (N, 3).")
+        return magnetization.copy()
+
     time_grid_ms, rf, gradients = _build_lfa_waveforms(config)
     if initial_magnetization is None:
         initial_magnetization = prepared.magnetization
     initial_magnetization = np.asarray(initial_magnetization, dtype=np.complex64)
     if initial_magnetization.shape != (prepared.T1.size, 3):
         raise ValueError("initial_magnetization must have shape (N, 3).")
+    submodules, off_res_mT = _off_resonance_submodules(config)
     operator = cmrsim.bloch.GeneralBlochOperator(
         name="t2stir_bssfp_lfa",
         gamma=config.gamma_rad_per_ms_mt,
         time_grid=tf.constant(time_grid_ms, dtype=tf.float32),
         rf_waveforms=tf.constant(rf, dtype=tf.complex64),
         gradient_waveforms=tf.constant(gradients, dtype=tf.float32),
+        submodules=submodules,
         device=config.device,
     )
     output_chunks: list[np.ndarray] = []
     for start in range(0, prepared.T1.size, config.batch_size):
         stop = min(start + config.batch_size, prepared.T1.size)
-        magnetization, _ = operator(
-            initial_position=tf.constant(
+        call_args = {
+            "initial_position": tf.constant(
                 prepared.initial_position[start:stop], dtype=tf.float32
             ),
-            magnetization=tf.constant(
+            "magnetization": tf.constant(
                 initial_magnetization[start:stop], dtype=tf.complex64
             ),
-            T1=tf.constant(prepared.T1[start:stop], dtype=tf.float32),
-            T2=tf.constant(prepared.T2[start:stop], dtype=tf.float32),
-            M0=tf.constant(prepared.M0[start:stop], dtype=tf.float32),
-        )
+            "T1": tf.constant(prepared.T1[start:stop], dtype=tf.float32),
+            "T2": tf.constant(prepared.T2[start:stop], dtype=tf.float32),
+            "M0": tf.constant(prepared.M0[start:stop], dtype=tf.float32),
+        }
+        if off_res_mT != 0.0:
+            call_args["off_res"] = tf.fill(
+                (stop - start, 1),
+                tf.constant(off_res_mT, dtype=tf.float32),
+            )
+        magnetization, _ = operator(**call_args)
         output_chunks.append(
             np.asarray(magnetization.numpy(), dtype=np.complex64).reshape(-1, 3)
         )
@@ -469,6 +560,7 @@ def _run_readout(
         _,
         _,
     ) = _build_readout_waveforms(config)
+    submodules, off_res_mT = _off_resonance_submodules(config)
     operator = cmrsim.bloch.GeneralBlochOperator(
         name="t2stir_bssfp_readout",
         gamma=config.gamma_rad_per_ms_mt,
@@ -476,6 +568,7 @@ def _run_readout(
         rf_waveforms=tf.constant(rf, dtype=tf.complex64),
         gradient_waveforms=tf.constant(gradients, dtype=tf.float32),
         adc_events=tf.constant(adc_events, dtype=tf.float32),
+        submodules=submodules,
         device=config.device,
     )
 
@@ -490,18 +583,24 @@ def _run_readout(
         next_chunks: list[np.ndarray] = []
         for start in range(0, prepared.T1.size, config.batch_size):
             stop = min(start + config.batch_size, prepared.T1.size)
-            magnetization, _ = operator(
-                initial_position=tf.constant(
+            call_args = {
+                "initial_position": tf.constant(
                     prepared.initial_position[start:stop], dtype=tf.float32
                 ),
-                magnetization=tf.constant(
+                "magnetization": tf.constant(
                     current_magnetization[start:stop], dtype=tf.complex64
                 ),
-                T1=tf.constant(prepared.T1[start:stop], dtype=tf.float32),
-                T2=tf.constant(prepared.T2[start:stop], dtype=tf.float32),
-                M0=tf.constant(prepared.M0[start:stop], dtype=tf.float32),
-                repetition_index=line_index,
-            )
+                "T1": tf.constant(prepared.T1[start:stop], dtype=tf.float32),
+                "T2": tf.constant(prepared.T2[start:stop], dtype=tf.float32),
+                "M0": tf.constant(prepared.M0[start:stop], dtype=tf.float32),
+                "repetition_index": line_index,
+            }
+            if off_res_mT != 0.0:
+                call_args["off_res"] = tf.fill(
+                    (stop - start, 1),
+                    tf.constant(off_res_mT, dtype=tf.float32),
+                )
+            magnetization, _ = operator(**call_args)
             next_chunks.append(
                 np.asarray(magnetization.numpy(), dtype=np.complex64).reshape(
                     -1, 3
@@ -579,11 +678,14 @@ def run_bssfp_readout(
     *,
     phantom_path: str | Path = DEFAULT_PHANTOM_GRID_PATH,
     config: BSSFPConfig = DEFAULT_CONFIG,
+    ti_fill_override_ms: float | None = None,
 ) -> BSSFPReadoutResult:
     """Run LFA catalysis and a linearly ordered, single-shot bSSFP readout."""
     config.validate()
     prepared = load_prepared_particles(npz_path)
-    wait_duration_ms = _get_pre_readout_wait_ms(prepared, config)
+    wait_duration_ms = _get_pre_readout_wait_ms(
+        prepared, config, ti_fill_override_ms=ti_fill_override_ms
+    )
     tissue_labels = _load_phantom_grid(phantom_path, prepared, config)
 
     if prepared.mode == "T2STIR":
@@ -660,6 +762,7 @@ def save_result(
         fov_y_mm=np.float32(result.config.fov_y_mm),
         phase_encoding_order=np.asarray(result.config.phase_encoding_order),
         n_phase_encode_lines=np.int32(result.config.n_phase_encode_lines),
+        off_resonance_hz=np.float32(result.config.off_resonance_hz),
     )
     return path
 
