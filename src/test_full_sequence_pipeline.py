@@ -1,6 +1,7 @@
 """Tests for configurable Phase 6 pipeline timing and tissue metrics."""
 
 from dataclasses import replace
+from pathlib import Path
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -11,6 +12,8 @@ from src.bSSFP.config import DEFAULT_CONFIG
 from src.bSSFP.readout import BSSFPReadoutResult
 from src.full_sequence_pipeline import (
     FullSequenceConfig,
+    PROJECT_ROOT,
+    _repo_relative_path,
     _tissue_signal_rows,
     run_full_sequence,
 )
@@ -18,6 +21,13 @@ from src.T2STIR.sequence import build_t2stir_waveforms
 
 
 class FullSequencePipelineTests(unittest.TestCase):
+    def test_phase6_paths_are_serialized_as_repository_relative(self) -> None:
+        relative = _repo_relative_path(
+            PROJECT_ROOT / "src" / "phantom" / "phase2_phantom_outputs"
+        )
+        self.assertEqual(relative, "src/phantom/phase2_phantom_outputs")
+        self.assertFalse(Path(relative).is_absolute())
+
     def test_fill_time_tracks_phase_lines_and_lfa_count(self) -> None:
         expected_fill_ms = {
             44: 42.25988,

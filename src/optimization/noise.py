@@ -4,6 +4,8 @@ from numbers import Real
 
 import numpy as np
 
+from src.bSSFP.readout import reconstruct_image
+
 
 def _positive_finite(name: str, value: Real) -> float:
     if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
@@ -42,6 +44,64 @@ def add_mri_noise(
     return noisy_complex, np.abs(noisy_complex)
 
 
+def add_kspace_noise(
+    kspace: np.ndarray,
+    sigma_image_component_au: float,
+    seed: int | None = None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+    """Add complex white noise in k-space and reconstruct a magnitude image.
+
+    ``sigma_image_component_au`` is the target standard deviation of each
+    real/imaginary component after the repository's size-normalized 2D IFFT.
+    The corresponding k-space component sigma is scaled by ``sqrt(Npixels)``.
+    """
+    data = np.asarray(kspace)
+    if data.ndim != 2 or min(data.shape) == 0:
+        raise ValueError("kspace must be a non-empty 2D array.")
+    if not np.iscomplexobj(data):
+        raise TypeError("kspace must contain complex-valued data.")
+    if not np.all(np.isfinite(data)):
+        raise ValueError("kspace must contain only finite values.")
+    sigma_image_component_au = _positive_finite(
+        "sigma_image_component_au", sigma_image_component_au
+    )
+
+    sigma_kspace_component_au = sigma_image_component_au * np.sqrt(data.size)
+    rng = np.random.default_rng(seed)
+    noise = rng.normal(0.0, sigma_kspace_component_au, size=data.shape) + 1j * (
+        rng.normal(0.0, sigma_kspace_component_au, size=data.shape)
+    )
+    noisy_kspace = data.astype(np.complex128, copy=False) + noise
+    noisy_complex_image = reconstruct_image(noisy_kspace)
+    noisy_magnitude_image = np.abs(noisy_complex_image)
+    return (
+        noisy_kspace,
+        noisy_complex_image,
+        noisy_magnitude_image,
+        float(sigma_kspace_component_au),
+    )
+
+
+def estimate_noise_std(
+    magnitude_image: np.ndarray,
+    noise_roi_mask: np.ndarray,
+) -> float:
+    """Measure magnitude-noise SD within a background or noise-only ROI."""
+    image = np.asarray(magnitude_image, dtype=np.float64)
+    mask = np.asarray(noise_roi_mask, dtype=bool)
+    if image.ndim != 2 or image.shape != mask.shape:
+        raise ValueError("Magnitude image and noise ROI mask must match in 2D.")
+    values = image[mask]
+    if values.size < 2:
+        raise ValueError("Noise ROI must contain at least two pixels.")
+    if not np.all(np.isfinite(values)):
+        raise ValueError("Noise ROI magnitude values must be finite.")
+    noise_std = float(np.std(values, ddof=1))
+    if noise_std <= 0.0 or not np.isfinite(noise_std):
+        raise ValueError("Measured noise standard deviation must be positive.")
+    return noise_std
+
+
 def compute_cnr(
     edema_mean: float,
     normal_mean: float,
@@ -56,4 +116,9 @@ def compute_cnr(
     return abs(edema_mean - normal_mean) / sigma_noise
 
 
-__all__ = ["add_mri_noise", "compute_cnr"]
+__all__ = [
+    "add_mri_noise",
+    "add_kspace_noise",
+    "estimate_noise_std",
+    "compute_cnr",
+]

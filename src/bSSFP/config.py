@@ -77,6 +77,7 @@ class BSSFPConfig:
     rf_rise_time_ms: float = DEFAULT_RF_RISE_TIME_MS
     gradient_ramp_ms: float = DEFAULT_GRADIENT_RAMP_MS
     gamma_rad_per_ms_mt: float = DEFAULT_GAMMA_RAD_PER_MS_MT
+    off_resonance_hz: float = 0.0
     device: str = DEFAULT_DEVICE
     batch_size: int = DEFAULT_BATCH_SIZE
 
@@ -92,8 +93,12 @@ class BSSFPConfig:
         for name, value in integer_values.items():
             if isinstance(value, bool) or not isinstance(value, int):
                 raise TypeError(f"{name} must be an integer.")
-            if value <= 0:
-                raise ValueError(f"{name} must be greater than zero.")
+            minimum = 0 if name == "n_lfa_pulses" else 1
+            if value < minimum:
+                requirement = (
+                    "non-negative" if name == "n_lfa_pulses" else "greater than zero"
+                )
+                raise ValueError(f"{name} must be {requirement}.")
         if self.n_readout_samples < 2:
             raise ValueError("n_readout_samples must be at least two.")
         if len(self.lfa_flip_angles_deg) != self.n_lfa_pulses:
@@ -113,6 +118,7 @@ class BSSFPConfig:
             ("rf_rise_time_ms", self.rf_rise_time_ms),
             ("gradient_ramp_ms", self.gradient_ramp_ms),
             ("gamma_rad_per_ms_mt", self.gamma_rad_per_ms_mt),
+            ("off_resonance_hz", self.off_resonance_hz),
             *(
                 (f"lfa_flip_angles_deg[{index}]", angle)
                 for index, angle in enumerate(self.lfa_flip_angles_deg)

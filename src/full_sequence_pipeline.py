@@ -5,8 +5,9 @@ Run from the repository root with:
 """
 
 import csv
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -45,14 +46,25 @@ from src.bSSFP.readout import (  # noqa: E402
     BSSFPReadoutResult,
     compute_tissue_contrast_ratios,
     run_bssfp_readout,
+    save_comparison_figure,
     save_overview_figure,
     save_result,
     save_timing_figure,
 )
-from src.optimization.noise import add_mri_noise, compute_cnr  # noqa: E402
+from src.optimization.noise import (  # noqa: E402
+    add_kspace_noise,
+    compute_cnr,
+    estimate_noise_std,
+)
 
 
 OUTPUT_DIR = PROJECT_ROOT / "src" / "phase6_outputs"
+
+
+def _repo_relative_path(path: str | Path) -> str:
+    return Path(
+        os.path.relpath(Path(path).resolve(), PROJECT_ROOT.resolve())
+    ).as_posix()
 
 
 class TissueSignalRow(TypedDict):
@@ -171,6 +183,7 @@ class FullSequenceResult:
     tissue_signals: list[TissueSignalRow]
     contrast_ratios: dict[str, float]
     cnr_edema_normal: float | None
+    noise_std_magnitude_au: float | None
     prep_seconds: float
     readout_seconds: float
     output_paths: dict[str, Path]
@@ -336,12 +349,21 @@ def run_full_sequence(
         )
         readout_seconds = perf_counter() - readout_start
 
+    noisy_kspace = None
+    noisy_complex_image = None
     noisy_image_magnitude = None
+    noise_std_magnitude_au = None
+    sigma_kspace_component_au = None
     cnr_edema_normal = None
     if config.noise_sigma_component_au is not None:
-        _, noisy_image_magnitude = add_mri_noise(
-            readout.image_complex,
-            sigma=config.noise_sigma_component_au,
+        (
+            noisy_kspace,
+            noisy_complex_image,
+            noisy_image_magnitude,
+            sigma_kspace_component_au,
+        ) = add_kspace_noise(
+            readout.kspace,
+            sigma_image_component_au=config.noise_sigma_component_au,
             seed=config.noise_seed,
         )
         noisy_rows = _tissue_signal_rows(readout, noisy_image_magnitude)
@@ -350,10 +372,17 @@ def run_full_sequence(
         edema_mean = noisy_means.get(3)
         if normal_mean is None or edema_mean is None:
             raise ValueError("Noisy tissue means are missing for CNR calculation.")
+        background_mask = readout.tissue_labels == 0
+        noise_roi_name = "background"
+        if np.count_nonzero(background_mask) < 2:
+            background_mask = readout.tissue_labels == 2
+            noise_roi_name = "normal myocardium"
+        noise_std_magnitude_au = estimate_noise_std(
+            noisy_image_magnitude,
+            background_mask,
+        )
         cnr_edema_normal = compute_cnr(
-            edema_mean,
-            normal_mean,
-            sigma_noise=config.noise_sigma_component_au,
+            edema_mean, normal_mean, sigma_noise=noise_std_magnitude_au
         )
         tissue_signals = noisy_rows
     else:
@@ -376,9 +405,13 @@ def run_full_sequence(
         )
         config_path = output_dir / f"phase6{mode_suffix}_config.json"
         config_data = asdict(config)
-        config_data["phantom_particles_path"] = str(config.phantom_particles_path)
-        config_data["phantom_grid_path"] = str(config.phantom_grid_path)
-        config_data["output_dir"] = str(output_dir)
+        config_data["phantom_particles_path"] = _repo_relative_path(
+            config.phantom_particles_path
+        )
+        config_data["phantom_grid_path"] = _repo_relative_path(
+            config.phantom_grid_path
+        )
+        config_data["output_dir"] = _repo_relative_path(output_dir)
         with config_path.open("w", encoding="utf-8") as output:
             json.dump(config_data, output, indent=2)
             output.write("\n")
@@ -396,10 +429,21 @@ def run_full_sequence(
             noise_path = output_dir / f"phase6{mode_suffix}_noise.npz"
             np.savez_compressed(
                 noise_path,
+                noisy_kspace=noisy_kspace,
+                noisy_complex_image=noisy_complex_image,
                 noisy_image_magnitude=noisy_image_magnitude,
                 tissue_labels=readout.tissue_labels,
-                noise_sigma_component_au=np.float32(
+                noise_sigma_image_component_au=np.float32(
                     config.noise_sigma_component_au
+                ),
+                noise_sigma_kspace_component_au=np.float32(
+                    sigma_kspace_component_au
+                ),
+                measured_noise_std_magnitude_au=np.float32(
+                    noise_std_magnitude_au
+                ),
+                noise_roi=np.asarray(
+                    noise_roi_name
                 ),
                 noise_seed=np.int64(
                     config.noise_seed if config.noise_seed is not None else -1
@@ -414,14 +458,21 @@ def run_full_sequence(
         tissue_signals=tissue_signals,
         contrast_ratios=contrast_ratios,
         cnr_edema_normal=cnr_edema_normal,
+        noise_std_magnitude_au=noise_std_magnitude_au,
         prep_seconds=prep_seconds,
         readout_seconds=readout_seconds,
         output_paths=output_paths,
     )
 
-
 def main() -> None:
     result = run_full_sequence()
+    t2p_config = replace(result.config, preparation_mode="T2p")
+    t2p_result = run_full_sequence(t2p_config)
+    comparison_path = save_comparison_figure(
+        result.readout,
+        t2p_result.readout,
+        OUTPUT_DIR / "phase6_t2stir_vs_t2p_comparison.png",
+    )
     readout = result.readout
     print(
         f"Readout complete in {result.readout_seconds:.1f} s; "
@@ -480,7 +531,9 @@ def main() -> None:
         print(
             "Edema/normal CNR (simulated): "
             f"{result.cnr_edema_normal:.3f} "
-            f"(complex-component sigma="
+            f"(measured magnitude-noise SD="
+            f"{result.noise_std_magnitude_au:.5f} a.u.; "
+            f"target complex-component sigma="
             f"{result.config.noise_sigma_component_au}; "
             f"seed={result.config.noise_seed})"
         )
@@ -495,6 +548,13 @@ def main() -> None:
         except ValueError:
             display_path = path
         print(f"  {name}: {display_path}")
+    print(f"  T2STIR/T2p comparison: {comparison_path.relative_to(PROJECT_ROOT)}")
+    for name, path in t2p_result.output_paths.items():
+        try:
+            display_path = path.relative_to(PROJECT_ROOT)
+        except ValueError:
+            display_path = path
+        print(f"  T2p {name}: {display_path}")
 
 
 if __name__ == "__main__":

@@ -56,6 +56,43 @@ class BSSFPReadoutTests(unittest.TestCase):
             _get_pre_readout_wait_ms(prepared, config), 16.25988, places=4
         )
 
+    def test_ti_fill_override_and_zero_lfa_ablation_are_supported(self) -> None:
+        config = replace(
+            DEFAULT_CONFIG,
+            n_lfa_pulses=0,
+            lfa_flip_angles_deg=(),
+        )
+        config.validate()
+        prepared = PreparedParticles(
+            initial_position=np.zeros((1, 3), dtype=np.float32),
+            magnetization=np.array(
+                [[0.1 + 0.2j, 0.1 - 0.2j, 0.5 + 0.0j]],
+                dtype=np.complex64,
+            ),
+            T1=np.array([1000.0], dtype=np.float32),
+            T2=np.array([50.0], dtype=np.float32),
+            M0=np.ones(1, dtype=np.float32),
+            tissue_labels=np.array([2], dtype=np.uint8),
+            te_prep_ms=60.0,
+            wait_duration_ms=0.0,
+            ti_fat_ms=125.46,
+            ti_fill_ms=42.26,
+            mode="T2STIR",
+        )
+        self.assertAlmostEqual(
+            _get_pre_readout_wait_ms(
+                prepared, config, ti_fill_override_ms=12.5
+            ),
+            12.5,
+        )
+        unchanged = _run_lfa_train(prepared, config)
+        np.testing.assert_array_equal(unchanged, prepared.magnetization)
+
+    def test_bssfp_off_resonance_setting_is_validated(self) -> None:
+        replace(DEFAULT_CONFIG, off_resonance_hz=20.0).validate()
+        with self.assertRaisesRegex(ValueError, "finite"):
+            replace(DEFAULT_CONFIG, off_resonance_hz=float("nan")).validate()
+
     def test_t2p_baseline_keeps_its_zero_wait(self) -> None:
         prepared = load_prepared_particles(DEFAULT_T2P_PREPARED_PARTICLES_PATH)
         self.assertEqual(prepared.mode, "T2p")
