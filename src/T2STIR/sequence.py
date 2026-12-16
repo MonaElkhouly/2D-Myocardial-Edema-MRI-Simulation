@@ -230,6 +230,10 @@ def _make_mbir4_parts(
         rahp_ms=RAHP_DURATION_MS,
         afp_ms=AFP_DURATION_MS,
         ahp_ms=AHP_DURATION_MS,
+        r_lfa=DEFAULT_R_LFA if mode == "T2STIR" else 0,
+        n_lines_before_center=(
+            DEFAULT_N_LINES_BEFORE_CENTER if mode == "T2STIR" else 0
+        ),
     )
     common = {
         "dt_ms": dt_ms,
@@ -397,6 +401,7 @@ def build_t2stir_waveforms(
         xi=xi,
         kappa_rad=kappa_rad,
     )
+    is_t2stir = mode == "T2STIR"
     timing_plan = build_t2stir_timing_plan(
         te_prep_ms=te_prep_ms,
         dt_ms=dt_ms,
@@ -408,10 +413,18 @@ def build_t2stir_waveforms(
             if include_spoiler
             else DEFAULT_SPOILER_DURATION_MS
         ),
-        r_lfa=r_lfa,
-        n_lines_before_center=n_lines_before_center,
+        r_lfa=r_lfa if is_t2stir else 0,
+        n_lines_before_center=n_lines_before_center if is_t2stir else 0,
         tr_bssfp_ms=tr_bssfp_ms,
     )
+    if not is_t2stir:
+        timing_plan = replace(
+            timing_plan,
+            ti_fill_ms=0.0,
+            r_lfa=r_lfa,
+            n_lines_before_center=n_lines_before_center,
+            tr_bssfp_ms=tr_bssfp_ms,
+        )
     if include_spoiler:
         spoiler_duration_ms = _positive_real(
             "spoiler_duration_ms", spoiler_duration_ms

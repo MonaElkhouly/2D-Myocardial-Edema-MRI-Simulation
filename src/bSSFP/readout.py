@@ -933,6 +933,12 @@ def save_timing_figure(
         axis.set_title("T2p-bSSFP timing: baseline has no post-preparation wait")
     axis.set_xlim(0.0, line_sample_times_ms[-1] + config.tr_ms)
     axis.grid(axis="x", alpha=0.25)
+    center_label = (
+        f"Center ADC = {result.center_sample_time_ms:.2f} ms "
+        f"(offset {result.center_sample_offset_ms:+.2f} ms)"
+        if result.mode == "T2STIR"
+        else f"Center ADC = {result.center_sample_time_ms:.2f} ms"
+    )
     legend_handles = [
         Patch(
             facecolor="lightgray",
@@ -950,10 +956,7 @@ def save_timing_figure(
             color="crimson",
             linestyle=":",
             markersize=11,
-            label=(
-                f"Center ADC = {result.center_sample_time_ms:.2f} ms "
-                f"(offset {result.center_sample_offset_ms:+.2f} ms)"
-            ),
+            label=center_label,
         ),
     ]
     if result.mode == "T2STIR":
@@ -1229,8 +1232,6 @@ def compute_tissue_contrast_ratios(
     result: BSSFPReadoutResult,
 ) -> dict[str, float]:
     """Compute tissue mean-signal ratios; these are not noise-normalized CNRs."""
-    if result.mode != "T2STIR":
-        raise ValueError("Tissue contrast ratios require a T2STIR result.")
     if result.image_magnitude.shape != result.tissue_labels.shape:
         raise ValueError("Image and tissue-label grids must have matching shapes.")
 

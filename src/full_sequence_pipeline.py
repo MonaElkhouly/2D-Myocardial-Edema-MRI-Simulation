@@ -1,20 +1,18 @@
-"""Run the Phase 2 phantom through T2STIR preparation and bSSFP readout.
+"""Run the Phase 2 phantom through T2STIR or T2p preparation and bSSFP readout.
 
 Run from the repository root with:
     .\\.venv311\\Scripts\\python.exe .\\src\\full_sequence_pipeline.py
 """
 
 import csv
-<<<<<<< Updated upstream
-=======
 from dataclasses import asdict, dataclass, replace
 import json
 import os
->>>>>>> Stashed changes
 from pathlib import Path
 import sys
+import tempfile
 from time import perf_counter
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 import numpy as np
 
@@ -25,6 +23,11 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from src.T2STIR.config import (  # noqa: E402
     DEFAULT_PHANTOM_PARTICLES_PATH,
+    DEFAULT_B1_MAX_MT,
+    DEFAULT_DT_MS,
+    DEFAULT_SPOILER_AXIS,
+    DEFAULT_SPOILER_DURATION_MS,
+    DEFAULT_SPOILER_GRAD_MT_M,
     DEFAULT_TE_PREP_MS,
     TISSUE_NAMES,
 )
@@ -34,9 +37,11 @@ from src.T2STIR.runner import (  # noqa: E402
     save_prepared_particles,
 )
 from src.bSSFP.config import (  # noqa: E402
+    BSSFPConfig,
     DEFAULT_CONFIG,
     DEFAULT_PHANTOM_GRID_PATH,
 )
+from src.T2STIR.timing import compute_ti_fat, compute_ti_fill  # noqa: E402
 from src.bSSFP.readout import (  # noqa: E402
     BSSFPReadoutResult,
     compute_tissue_contrast_ratios,
@@ -46,14 +51,11 @@ from src.bSSFP.readout import (  # noqa: E402
     save_result,
     save_timing_figure,
 )
-<<<<<<< Updated upstream
-=======
 from src.optimization.noise import (  # noqa: E402
     add_kspace_noise,
     compute_cnr,
     estimate_noise_std,
 )
->>>>>>> Stashed changes
 
 
 OUTPUT_DIR = PROJECT_ROOT / "src" / "phase6_outputs"
@@ -72,13 +74,11 @@ class TissueSignalRow(TypedDict):
     mean_magnitude_au: float
     std_magnitude_au: float
     ratio_to_normal_myo: float
+    noisy_mean_magnitude_au: float | None
     expected_qualitative_trend: str
     trend_matches: bool | None
 
 
-<<<<<<< Updated upstream
-def _tissue_signal_rows(result: BSSFPReadoutResult) -> list[TissueSignalRow]:
-=======
 @dataclass(frozen=True)
 class FullSequenceConfig:
     """Inputs for one reproducible Phase 6 preparation-bSSFP run.
@@ -193,19 +193,26 @@ def _tissue_signal_rows(
     result: BSSFPReadoutResult,
     noisy_image_magnitude: np.ndarray | None = None,
 ) -> list[TissueSignalRow]:
->>>>>>> Stashed changes
     labels = np.asarray(result.tissue_labels, dtype=np.uint8)
     image = np.asarray(result.image_magnitude, dtype=np.float64)
     if image.shape != labels.shape:
         raise ValueError("Reconstructed image and tissue labels must have matching shapes.")
+    noisy_image = None
+    if noisy_image_magnitude is not None:
+        noisy_image = np.asarray(noisy_image_magnitude, dtype=np.float64)
+        if noisy_image.shape != labels.shape or not np.all(np.isfinite(noisy_image)):
+            raise ValueError("Noisy image must be finite and match the tissue-label grid.")
 
     means: dict[int, float] = {}
     stds: dict[int, float] = {}
+    noisy_means: dict[int, float] = {}
     counts: dict[int, int] = {}
     for label in np.unique(labels):
         mask = labels == label
         means[int(label)] = float(np.mean(image[mask]))
         stds[int(label)] = float(np.std(image[mask]))
+        if noisy_image is not None:
+            noisy_means[int(label)] = float(np.mean(noisy_image[mask]))
         counts[int(label)] = int(np.count_nonzero(mask))
 
     required_labels = (2, 3, 4)
@@ -216,16 +223,24 @@ def _tissue_signal_rows(
     if normal_mean <= 0.0:
         raise ValueError("Normal-myocardium mean signal must be positive.")
 
-    expected_trends = {
-        2: "reference",
-        3: "higher than normal myocardium",
-        4: "suppressed relative to normal myocardium",
-    }
-    trend_matches = {
-        2: True,
-        3: means[3] > normal_mean,
-        4: means[4] < normal_mean,
-    }
+    if result.mode == "T2STIR":
+        expected_trends = {
+            2: "reference",
+            3: "higher than normal myocardium",
+            4: "suppressed relative to normal myocardium",
+        }
+        trend_matches = {
+            2: True,
+            3: means[3] > normal_mean,
+            4: means[4] < normal_mean,
+        }
+    else:
+        expected_trends = {
+            2: "reference",
+            3: "not assessed for T2p",
+            4: "not assessed for T2p",
+        }
+        trend_matches = {2: True, 3: None, 4: None}
     rows: list[TissueSignalRow] = []
     for label in sorted(means):
         rows.append(
@@ -236,6 +251,9 @@ def _tissue_signal_rows(
                 "mean_magnitude_au": means[label],
                 "std_magnitude_au": stds[label],
                 "ratio_to_normal_myo": means[label] / normal_mean,
+                "noisy_mean_magnitude_au": (
+                    noisy_means[label] if noisy_image is not None else None
+                ),
                 "expected_qualitative_trend": expected_trends.get(label, ""),
                 "trend_matches": trend_matches.get(label),
             }
@@ -252,36 +270,50 @@ def _save_tissue_report(rows: list[TissueSignalRow], output_path: Path) -> Path:
     return output_path
 
 
-def main() -> None:
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    particles = load_phantom_particles(DEFAULT_PHANTOM_PARTICLES_PATH)
+def run_full_sequence(
+    config: FullSequenceConfig = FullSequenceConfig(),
+) -> FullSequenceResult:
+    """Run preparation, bSSFP readout, CNR, and optional saving.
+
+    Set ``config.output_dir=None`` to run without retaining output files. This
+    is useful when Phase 7 evaluates many configurations in memory.
+    """
+    config.validate()
+    bssfp = config.bssfp_config
+    output_dir = Path(config.output_dir) if config.output_dir is not None else None
+    if output_dir is not None:
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+    particles = load_phantom_particles(config.phantom_particles_path)
     print(f"Loaded Phase 2 phantom: {particles['T1'].size:,} particles")
     print(
-        f"Running T2STIR preparation: TEprep={DEFAULT_TE_PREP_MS:g} ms, "
+        f"Running {config.preparation_mode} preparation: "
+        f"TEprep={config.te_prep_ms:g} ms, "
         "zero-wait baseline"
     )
 
     prep_start = perf_counter()
     prepared = run_t2stir_preparation(
         particles=particles,
-        te_prep_ms=DEFAULT_TE_PREP_MS,
-        mode="T2STIR",
+        te_prep_ms=config.te_prep_ms,
+        mode=config.preparation_mode,
         wait_ms=0.0,
         use_ti_fill=False,
-        include_spoiler=True,
-        r_lfa=DEFAULT_CONFIG.n_lfa_pulses,
-        n_lines_before_center=DEFAULT_CONFIG.n_lines_before_center,
-        tr_bssfp_ms=DEFAULT_CONFIG.tr_ms,
-        device=DEFAULT_CONFIG.device,
-        batch_size=DEFAULT_CONFIG.batch_size,
+        include_spoiler=config.include_spoiler,
+        spoiler_duration_ms=config.spoiler_duration_ms,
+        spoiler_grad_mt_m=config.spoiler_grad_mt_m,
+        spoiler_axis=config.spoiler_axis,
+        dt_ms=config.dt_ms,
+        b1_max_mt=config.b1_max_mt,
+        off_resonance_hz=config.off_resonance_hz,
+        r_lfa=bssfp.n_lfa_pulses,
+        n_lines_before_center=bssfp.n_lines_before_center,
+        tr_bssfp_ms=bssfp.tr_ms,
+        device=bssfp.device,
+        batch_size=bssfp.batch_size,
     )
     prep_seconds = perf_counter() - prep_start
 
-<<<<<<< Updated upstream
-    prepared_path = save_prepared_particles(
-        prepared, OUTPUT_DIR / "phase6_t2stir_prepared_particles.npz"
-    )
-=======
     output_paths: dict[str, Path] = {}
     with tempfile.TemporaryDirectory(
         prefix=f"phase6_{config.preparation_mode.lower()}_"
@@ -432,7 +464,6 @@ def main() -> None:
         output_paths=output_paths,
     )
 
-
 def main() -> None:
     result = run_full_sequence()
     t2p_config = replace(result.config, preparation_mode="T2p")
@@ -443,44 +474,26 @@ def main() -> None:
         OUTPUT_DIR / "phase6_t2stir_vs_t2p_comparison.png",
     )
     readout = result.readout
->>>>>>> Stashed changes
     print(
-        f"Preparation complete in {prep_seconds:.1f} s; "
-        f"TI_fat={prepared.waveforms.timing_plan.ti_fat_ms:.3f} ms"
+        f"Readout complete in {result.readout_seconds:.1f} s; "
+        f"image matrix={readout.image_magnitude.shape[1]} x "
+        f"{readout.image_magnitude.shape[0]}"
     )
-
-    print("Running bSSFP LFA catalysis, readout, and image reconstruction")
-    readout_start = perf_counter()
-    result = run_bssfp_readout(
-        npz_path=prepared_path,
-        phantom_path=DEFAULT_PHANTOM_GRID_PATH,
-        config=DEFAULT_CONFIG,
-    )
-    readout_seconds = perf_counter() - readout_start
-
-    result_path = save_result(result, OUTPUT_DIR / "phase6_t2stir_bssfp.npz")
-    overview_path = save_overview_figure(
-        result, OUTPUT_DIR / "phase6_t2stir_bssfp_overview.png"
-    )
-    timing_path = save_timing_figure(
-        result, OUTPUT_DIR / "phase6_t2stir_bssfp_timing.png"
-    )
-    rows = _tissue_signal_rows(result)
-    report_path = _save_tissue_report(rows, OUTPUT_DIR / "phase6_tissue_signals.csv")
-    ratios = compute_tissue_contrast_ratios(result)
-
-    print(
-        f"Readout complete in {readout_seconds:.1f} s; "
-        f"image matrix={result.image_magnitude.shape[1]} x "
-        f"{result.image_magnitude.shape[0]}"
-    )
-    print(
-        f"K-space center: {result.center_sample_time_ms:.3f} ms after preparation "
-        f"(offset from nominal TI_fat: {result.center_sample_offset_ms:.3f} ms)"
-    )
+    if readout.mode == "T2STIR":
+        print(
+            f"K-space center: {readout.center_sample_time_ms:.3f} ms after "
+            f"preparation (offset from nominal TI_fat: "
+            f"{readout.center_sample_offset_ms:.3f} ms)"
+        )
+    else:
+        print(
+            f"K-space center: {readout.center_sample_time_ms:.3f} ms after "
+            f"T2p preparation (pre-readout wait: "
+            f"{readout.wait_duration_ms:.3f} ms)"
+        )
     print("\nMean reconstructed magnitude by tissue (a.u.):")
     print(f"{'Tissue':<20} {'Pixels':>8} {'Mean':>12} {'SD':>12} {'/ normal':>12}")
-    for row in rows:
+    for row in result.tissue_signals:
         print(
             f"{row['tissue']:<20} {row['pixel_count']:>8,d} "
             f"{row['mean_magnitude_au']:>12.6f} "
@@ -488,29 +501,27 @@ def main() -> None:
             f"{row['ratio_to_normal_myo']:>12.4f}"
         )
 
-    print("\nQualitative trend checks (directional, not quantitative literature validation):")
-    for label in (3, 4):
-        row = next(item for item in rows if item["label"] == label)
-        status = "MATCH" if row["trend_matches"] else "DOES NOT MATCH"
+    if readout.mode == "T2STIR":
         print(
-            f"{row['tissue']}: {status} expected trend "
-            f"({row['expected_qualitative_trend']})"
+            "\nQualitative trend checks "
+            "(directional, not quantitative literature validation):"
         )
+        for label in (3, 4):
+            row = next(
+                item for item in result.tissue_signals if item["label"] == label
+            )
+            status = "MATCH" if row["trend_matches"] else "DOES NOT MATCH"
+            print(
+                f"{row['tissue']}: {status} expected trend "
+                f"({row['expected_qualitative_trend']})"
+            )
+    else:
+        print("\nT2STIR-specific qualitative trend checks skipped for T2p.")
     print(
         "Edema / normal-myocardium ratio: "
-        f"{ratios['Edema / normal myocardium']:.4f}"
+        f"{result.contrast_ratios['Edema / normal myocardium']:.4f}"
     )
-    print(f"Fat / normal-myocardium ratio: {ratios['Fat / normal myocardium']:.4f}")
     print(
-<<<<<<< Updated upstream
-        "Signal values are relative a.u. with normalized M0=1. They are not CNR "
-        "and are not directly comparable to measured literature values because "
-        "this model has no coil sensitivity, noise, motion, or patient data."
-    )
-    print("\nSaved Phase 6 outputs:")
-    for path in (prepared_path, result_path, overview_path, timing_path, report_path):
-        print(f"  {path.relative_to(PROJECT_ROOT)}")
-=======
         f"Fat / normal-myocardium ratio: "
         f"{result.contrast_ratios['Fat / normal myocardium']:.4f}"
     )
@@ -544,7 +555,6 @@ def main() -> None:
         except ValueError:
             display_path = path
         print(f"  T2p {name}: {display_path}")
->>>>>>> Stashed changes
 
 
 if __name__ == "__main__":
