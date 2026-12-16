@@ -5,2007 +5,410 @@
 [![CMRsim 0.31](https://img.shields.io/badge/CMRsim-0.31-green.svg)](https://github.com/mrphysics-bonn/cmrsim)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-An end-to-end, physics-grounded numerical simulation framework modeling magnetization dynamics, radiofrequency (RF) preparation, and single-shot balanced Steady-State Free Precession (bSSFP) readout for detecting **myocardial edema** in acute myocardial infarction (AMI).
+This repository contains a numerical MRI simulation workflow for studying
+myocardial edema contrast in a synthetic cardiac phantom. It uses CMRsim for
+Bloch magnetization evolution, models an adiabatic T2STIR preparation and a
+single-shot bSSFP readout, and compares simulated tissue signals.
 
-Built using **CMRsim** (Bloch equation numerical integration), this study investigates the simultaneous exploitation of elevated $T_1$ and $T_2$ relaxation times in edematous myocardium using an adiabatic $\text{T}_2\text{STIR}$ preparation compared to conventional $\text{T}_2\text{p-bSSFP}$, based on the clinical methodology introduced by [Zhu et al. (2019)](https://doi.org/10.1186/s12968-019-0583-y).
+The workflow is intended for method development and hypothesis generation.
+The phantom and resulting images are not patient data, scanner measurements,
+or clinically validated predictions.
 
-> **Disclaimer:** This project is intended for method development, pulse sequence design, and hypothesis generation. The simulated images and values are generated from a controlled digital phantom and are not scanner measurements or clinically validated predictions.
+## Contents
 
----
-
-## Table of Contents
-- [Executive Summary & Key Results](#executive-summary--key-results)
-- [Scientific Background & Governing Physics](#scientific-background--governing-physics)
-- [Research Questions](#research-questions)
-- [End-to-End Architecture & Workflow](#end-to-end-architecture--workflow)
-- [Digital Phantom Specifications (Phase 2)](#digital-phantom-specifications-phase-2)
-- [Getting Started & Installation](#getting-started--installation)
-- [Running the Workflow](#running-the-workflow)
-- [Phase 7 Experimental Results & Discussion](#phase-7-experimental-results--discussion)
-  - [Exp A: TEprep & Preparation Mode Sweep](#exp-a-teprep--preparation-mode-sweep)
-  - [Exp B: True Simulated TI Tuning & Flip Angle Optimization](#exp-b-true-simulated-ti-tuning--flip-angle-optimization)
-  - [Exp C: LFA Catalysis Ablation (Artifact Suppression)](#exp-c-lfa-catalysis-ablation-artifact-suppression)
-  - [Exp D: Hardware Sensitivity & Biological Robustness](#exp-d-hardware-sensitivity--biological-robustness)
-- [Selected Research Figures](#selected-research-figures)
-- [Key Insights & Findings](#key-insights--findings)
-- [Limitations & Future Extensions](#limitations--future-extensions)
-- [Repository Structure](#repository-structure)
+- [Executive summary and key results](#executive-summary-and-key-results)
+- [Project workflow](#project-workflow)
+- [Model and sequence summary](#model-and-sequence-summary)
+- [Key timing equations](#key-timing-equations)
+- [Selected results](#selected-results)
+- [Installation and execution](#installation-and-execution)
+- [Phase 7 optimization experiments](#phase-7-optimization-experiments)
+- [Limitations](#limitations)
+- [Repository layout](#repository-layout)
 - [References](#references)
+- [Selected Research Figures](#selected-research-figures)
 
----
+## Executive summary and key results
 
-## Executive Summary & Key Results
+The table compares the saved Phase 6 64-line baselines with the selected
+Phase 7 candidate. Signals are mean reconstructed magnitudes in arbitrary
+simulation units. The candidate is a different preparation/readout setting,
+not a like-for-like TEprep comparison.
 
-| Metric / Parameter | Baseline $\text{T}_2\text{p-bSSFP}$ | Nominal $\text{T}_2\text{STIR-bSSFP}$ (Eq. 2) | Optimized $\text{T}_2\text{STIR-bSSFP}$ (Tuned) | Physical Impact |
-| :--- | :---: | :---: | :---: | :--- |
-| **Preparation Mode** | $+M_z$ Tip-Up | Inverted $-M_z$ (Zhu Eq. 1) | Inverted $-M_z$ (Zhu Eq. 1) | Flips $M_z$ so both $T_1$ and $T_2$ increase edema contrast |
-| **$\text{TE}_{\text{prep}}$ / Readout Matrix** | $60\text{ ms}$ / $64 \times 128$ | $60\text{ ms}$ / $64 \times 128$ | **$60\text{ ms}$** / **$64 \times 128$** | Optimal clinical balance between $\Delta S$ and Contrast Ratio |
-| **Fat Inversion Time ($\text{TI}_{\text{fat}}$)** | N/A ($0\text{ ms}$ wait) | $125.46\text{ ms}$ (Analytical) | **$130.00\text{ ms}$ (Simulated)** | Accounts for $+1.3\text{ ms}$ center ADC offset & $R+N$ RF pulses |
-| **Fill Delay ($\text{TI}_{\text{fill}}$)** | $0\text{ ms}$ | $16.26\text{ ms}$ | **$20.80\text{ ms}$** | Derived via $\text{TI}_{\text{fill}} = \text{TI}_{\text{fat}} - (R+N)\cdot\text{TR}$ |
-| **bSSFP Flip Angle ($\alpha$)** | $60^\circ$ | $60^\circ$ | **$60^\circ$** | Balances contrast against SAR and fat breakthrough |
-| **Normal Myocardium Signal** | $1.038$ | $0.483$ | **$0.470$** | Suppressed closer to zero by partial $T_1$ recovery |
-| **Edema Signal** | $1.478$ | $0.965$ | **$0.962$** | Remains hyperintense due to elevated $T_1$ & $T_2$ |
-| **Epicardial Fat Signal** | **$1.191$ (Bright)** | $0.073$ (Low) | **$\le 0.050$ (Nulled)** | Fat is suppressed by $\mathbf{> 16\times}$ compared to $\text{T}_2\text{p}$ |
-| **Edema / Myo Contrast Ratio** | **$1.42\times$** | **$2.00\times$** | **$\mathbf{2.05\times}$** | **$+44\%$ relative improvement in tissue differentiation** |
+| Metric | T2p baseline | Nominal T2STIR | Selected T2STIR candidate |
+| --- | ---: | ---: | ---: |
+| TEprep (ms) | 60 | 60 | 40 |
+| Phase lines / N | 64 / 32 | 64 / 32 | 64 / 32 |
+| bSSFP flip angle | 60° | 60° | 80° |
+| Center sample time/target (ms) | 110.50 | 126.76 | 173.03 |
+| Normal myocardium mean | 1.038 | 0.483 | 0.677 |
+| Edema mean | 1.478 | 0.965 | 1.277 |
+| Fat mean | 1.191 | 0.073 | 0.087 |
+| Edema-normal difference, ΔS | 0.441 | 0.481 | 0.600 |
+| Edema/normal ratio | 1.425 | 1.996 | 1.887 |
 
----
+The selected candidate maximizes the tested candidate-sweep objective; it is
+not a global optimum. Its 80° flip angle and 40 ms TEprep differ from the
+nominal 60°/60 ms Phase 6 baseline.
 
-## Scientific Background & Governing Physics
+## Project workflow
 
-Myocardial edema following acute myocardial infarction exhibits **concomitant elevations in both $T_1$ and $T_2$ relaxation times**. Conventional bSSFP cine signal is governed by $\sqrt{T_2 / T_1}$, meaning the increase in $T_1$ attenuates the contrast generated by $T_2$ elevation. Furthermore, standard $\text{T}_2\text{p-bSSFP}$ fails to suppress epicardial fat, creating diagnostic ambiguity at myocardial boundaries.
+| Phase | Purpose | Main implementation |
+| --- | --- | --- |
+| 2 | Generate a 2D cardiac phantom and particle inputs. | [`src/phantom/`](src/phantom/) |
+| 3 | Inspect CMRsim and validate relaxation, RF rotation, and gradient phase. | [`src/simulation/`](src/simulation/) |
+| 4 | Simulate mBIR-4 T2STIR/T2p preparation, spoiler, and recovery timing. | [`src/T2STIR/`](src/T2STIR/) |
+| 5 | Run LFA catalysis, balanced bSSFP readout, and image reconstruction. | [`src/bSSFP/`](src/bSSFP/) |
+| 6 | Connect preparation and readout, calculate tissue metrics, and optionally add noise. | [`src/full_sequence_pipeline.py`](src/full_sequence_pipeline.py) |
+| 7 | Evaluate TEprep, TI, flip angle, LFA, hardware sensitivity, and tissue robustness. | [`src/optimization/`](src/optimization/) |
 
-### Governing Equations
+Phase 2 creates spatial maps and `cmrsim_particle_inputs.npz`. Phase 4 consumes
+those particles and saves magnetization states as NPZ files. Phase 5 loads a
+zero-wait prepared state, derives the appropriate T2STIR fill delay from its
+readout configuration, then performs the bSSFP readout and reconstruction.
+Phase 6 orchestrates preparation and readout in one Python pipeline, with a
+prepared-particle NPZ as the handoff; it does not simulate both stages as one
+continuous Bloch operator call.
 
-1. **$\text{T}_2\text{STIR}$ Magnetization Preparation ([Zhu et al., Eq. 1](https://doi.org/10.1186/s12968-019-0583-y)):**
-   Unlike standard $\text{T}_2\text{p}$ which restores transverse magnetization to $+z$, $\text{T}_2\text{STIR}$ drives magnetization onto the $-z$ axis:
-   $$M_z(\text{TE}_{\text{prep}}) = \pm M_0 \, e^{-\text{TE}_{\text{prep}} / T_2} \quad \begin{cases} -M_0 \, e^{-\text{TE}_{\text{prep}} / T_2} & \text{for } \text{T}_2\text{STIR} \\ +M_0 \, e^{-\text{TE}_{\text{prep}} / T_2} & \text{for } \text{T}_2\text{p} \end{cases}$$
+## Model and sequence summary
 
-2. **Analytical Fat-Null Inversion Time ([Zhu et al., Eq. 2](https://doi.org/10.1186/s12968-019-0583-y)):**
-   Applying standard $T_1$ recovery $M_z(t) = M_0(1 - e^{-t/T_1}) + M_z(0)e^{-t/T_1}$ with $M_z(0) = -M_0 e^{-\text{TE}_{\text{prep}}/T_{2,\text{fat}}}$ yields the exact zero-crossing time:
-   $$\text{TI}_{\text{fat}} = T_{1,\text{fat}} \ln\left(1 + e^{-\text{TE}_{\text{prep}} / T_{2,\text{fat}}}\right)$$
+### Synthetic phantom
 
-3. **Readout Fill Time ([Zhu et al., Eq. 3](https://doi.org/10.1186/s12968-019-0583-y)):**
-   To ensure the center of $k$-space ($k_y = 0$) coincides exactly with the fat null point, the dead-time delay $\text{TI}_{\text{fill}}$ between preparation and readout must satisfy:
-   $$\text{TI}_{\text{fill}} = \text{TI}_{\text{fat}} - (R + N) \cdot \text{TR}$$
-   where $R$ is the number of linear flip angle (LFA) catalysis pulses, $N$ is the number of phase-encoding lines acquired prior to the $k$-space centerline, and $\text{TR}$ is the repetition time.
+The phantom is a 256 × 256 grid over a 200 × 200 mm field of view. Its modeled
+tissues are LV blood, normal myocardium, edema, and fat. The current particle
+input contains 18,599 particles; background pixels are excluded from the
+particle list. M0 is normalized to 1.
 
----
+| Region | Grid pixels | Area (%) | T1 (ms) | T2 (ms) | M0 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Background | 46,937 | 71.62 | — | — | 0 |
+| LV blood | 6,936 | 10.58 | 2076 | 121 | 1 |
+| Normal myocardium | 7,690 | 11.73 | 1139 | 52 | 1 |
+| Edema | 1,034 | 1.58 | 1434 | 75 | 1 |
+| Fat | 2,939 | 4.48 | 449 | 53 | 1 |
 
-## Research Questions
+This is a geometric test phantom, not a patient segmentation. Tissue values
+come from different literature sources and include provisional assumptions;
+see [`src/phantom/README_Phase_2_Cardiac_Phantom.md`](src/phantom/README_Phase_2_Cardiac_Phantom.md).
 
-1. **Contrast Mechanism:** How do $\text{T}_2\text{STIR}$ and $\text{T}_2\text{p}$ preparations compare across different preparation times ($\text{TE}_{\text{prep}} = 40\text{–}70\text{ ms}$), and why does inverting magnetization to $-z$ synergistically amplify edema contrast?
-2. **Readout Coupling:** How do bSSFP LFA warm-up pulses ($R$), phase-encoding lines before center ($N$), and center ADC sampling delay ($\text{TE}$) perturb fat nulling away from analytical theory?
-3. **Artifact Mitigation:** What role does LFA catalysis play in suppressing transient bSSFP signal oscillations and background ghosting?
-4. **Clinical Robustness:** How sensitive is the sequence to $B_1^+$ transmit inhomogeneity, local $B_0$ off-resonance, timing jitter ($\pm 10\text{ ms}$), and biological tissue variation ($\pm 10\% T_1/T_2$)?
+### Phase 4 T2STIR preparation
 
----
+The current preparation settings preserve the explicit pulse durations and FM
+sweep used for the mBIR-4 sequence:
 
-## End-to-End Architecture & Workflow
+- rAHP, AFP, and AHP durations: 2.56 ms, 5.12 ms, and 2.56 ms.
+- Total frequency sweep: 4.88 kHz, or ±2.44 kHz.
+- Pulse envelopes use tan/tanh modulation with 1:2:1 interpulse timing.
+- Engineering defaults: `xi=3.0`, `tan(kappa)=5.0`, and maximum B1=0.025 mT.
+- Default TEprep=60 ms; spoiler gradient Gx=20 mT/m for 5 ms.
+
+The analytical preparation model is $M_z = \pm M_0 e^{-\mathrm{TE}_{\mathrm{prep}}/T_2}$.
+The negative sign denotes T2STIR inversion; the positive sign denotes T2p.
+Actual finite-pulse simulations may differ from this idealized expression.
+
+### Phase 5 bSSFP readout
+
+The default readout uses a 60° bSSFP flip angle, TR=2.6 ms, TE=1.3 ms,
+R=10 LFA pulses with angles `k * 60° / 10` for k=1…10, a 64 × 128
+phase/readout matrix, and linear phase encoding with N=32 lines before center.
+The RF pulse is a 0.1 ms trapezoid, and RF phase alternates between 0° and
+180°. Reconstruction uses a centered, size-normalized 2D inverse FFT and
+produces complex and magnitude images.
+
+The readout model balances the modeled Gx and Gy areas per TR to numerical
+precision. Gz is zero. Centric ordering, partial Fourier, parallel imaging,
+and coil sensitivity are not implemented.
+
+## Key timing equations
+
+For T2STIR, the analytical fat-null time after preparation is
+$\mathrm{TI}_{\mathrm{fat}} = T_{1,\mathrm{fat}} \ln(1 + e^{-\mathrm{TE}_{\mathrm{prep}}/T_{2,\mathrm{fat}}})$.
+With the current fat values and TEprep=60 ms, this gives TI_fat≈125.46 ms.
+
+The nominal fill delay is
+$\mathrm{TI}_{\mathrm{fill}} = \mathrm{TI}_{\mathrm{fat}} - (R+N)\mathrm{TR}$.
+For R=10, N=22, and TR=2.6 ms, TI_fill≈42.26 ms. For the Phase 5 default
+N=32, TI_fill≈16.26 ms. Phase 4 and Phase 5 have different N defaults, so
+verify that the selected readout settings match the timing used for a run.
+
+The center ADC sample occurs at TE within the TR, so it can be offset from
+the nominal TI_fat target. The Phase 7 TI sweep explicitly accounts for this
+readout TE when setting its fill delay.
+
+## Selected results
+
+For the saved Phase 6 64-line readout at TEprep=60 ms, the reconstructed ROI
+mean magnitudes are in arbitrary simulation units:
+
+| Tissue | T2STIR-bSSFP | T2p-bSSFP |
+| --- | ---: | ---: |
+| LV blood | 1.700 | 2.091 |
+| Normal myocardium | 0.483 | 1.038 |
+| Edema | 0.965 | 1.478 |
+| Fat | 0.073 | 1.191 |
+
+The edema-to-normal mean ratio is approximately 2.00 for T2STIR and 1.42 for
+T2p in this saved comparison. These reconstruction units depend on the
+simulation and normalization conventions and are not directly comparable to
+absolute clinical signal measurements.
+
+Phase 7's saved candidate configuration selects TEprep=40 ms, a target
+center-sample TI of approximately 173.03 ms, and an 80° flip angle for its
+candidate comparison. That candidate has a simulated edema-normal difference
+of approximately 0.600 a.u. and contrast ratio of 1.887. It is the selected
+case among the tested sweeps, not a global optimization over all possible
+sequence settings.
+
+## Installation and execution
+
+Use Python 3.11 for the pinned CMRsim/TensorFlow environment. From the
+repository root in PowerShell:
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+Generate the Phase 2 phantom outputs by running the cells in
+[`src/phantom/Phase_2_Cardiac_MRI_Digital_Phantom_Updated.ipynb`](src/phantom/Phase_2_Cardiac_MRI_Digital_Phantom_Updated.ipynb).
+Then run the Phase 6 pipeline:
+
+```powershell
+.\.venv\Scripts\python.exe .\src\full_sequence_pipeline.py
+```
+
+To run the Phase 4 validation tests:
+
+```powershell
+.\.venv\Scripts\python.exe .\src\T2STIR\tests\test_adiabatic_pulses.py
+.\.venv\Scripts\python.exe .\src\T2STIR\tests\test_mbir4_prep.py
+.\.venv\Scripts\python.exe .\src\T2STIR\tests\test_spoiler.py
+.\.venv\Scripts\python.exe .\src\T2STIR\tests\test_t2stir_full_prep.py
+```
+
+Run the Phase 5, 6, and 7 unit tests with:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest src.bSSFP.tests.test_readout
+.\.venv\Scripts\python.exe -m unittest src.test_full_sequence_pipeline
+.\.venv\Scripts\python.exe -m unittest src.optimization.tests.test_noise_model
+```
+
+For simulator setup and the Phase 2–4 validation scripts, see
+[`src/simulation/README.md`](src/simulation/README.md).
+
+## Phase 7 optimization experiments
+
+Run all four focused experiments sequentially:
+
+```powershell
+.\.venv\Scripts\python.exe -m src.optimization.run_experiments
+```
+
+The experiments cover:
+
+1. TEprep sweeps for T2STIR-bSSFP and T2p-bSSFP, with 44-line comparisons and
+   an additional 64-line T2STIR sweep.
+2. Simulated TI and flip-angle tuning, including the center-sample TE offset.
+3. LFA catalysis ablation at R=0 versus R=10.
+4. TI, B1 scaling, B0 off-resonance, and tissue T1/T2 robustness.
+
+CSV/JSON metrics and NPZ readout results are written to `results/data/`;
+figures are written to `results/figures/`. The experiment-specific parameters,
+noise model, and outputs are documented in
+[`src/optimization/README.md`](src/optimization/README.md).
+
+Noise for the Phase 7 experiments is generated as independent complex
+Gaussian k-space noise before the inverse FFT. The target standard deviation
+is 0.05 a.u. per real/imaginary image component, and the corresponding
+k-space component standard deviation is scaled by the square root of the
+number of pixels. CNR uses the measured standard deviation of background
+magnitude pixels. This is a simulation metric, not scanner-calibrated CNR.
+
+### Experiment A: TEprep and preparation-mode sweep
+
+The following results use 44 phase-encode lines, N=22, R=10, TR=2.6 ms,
+TE=1.3 ms, and a 60° bSSFP flip angle. The separate 64-line T2STIR sweep
+uses N=32. Signals and CNR are in the simulation's arbitrary units.
+
+| TEprep (ms) | Mode | Normal | Edema | Fat | ΔS | Edema/normal | CNR |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 40 | T2STIR | 1.179 | 1.871 | 0.102 | 0.691 | 1.586 | 5.882 |
+| 40 | T2p | 2.241 | 2.874 | 2.212 | 0.633 | 1.282 | 2.432 |
+| 45 | T2STIR | 1.080 | 1.765 | 0.098 | 0.685 | 1.634 | 6.188 |
+| 45 | T2p | 2.069 | 2.696 | 2.072 | 0.627 | 1.303 | 2.580 |
+| 50 | T2STIR | 0.988 | 1.664 | 0.094 | 0.676 | 1.684 | 6.480 |
+| 50 | T2p | 1.913 | 2.531 | 1.946 | 0.619 | 1.324 | 2.719 |
+| 55 | T2STIR | 0.904 | 1.568 | 0.090 | 0.664 | 1.735 | 6.755 |
+| 55 | T2p | 1.770 | 2.378 | 1.831 | 0.607 | 1.343 | 2.848 |
+| 60 | T2STIR | 0.827 | 1.478 | 0.086 | 0.651 | 1.788 | 7.013 |
+| 60 | T2p | 1.641 | 2.235 | 1.726 | 0.594 | 1.362 | 2.966 |
+| 65 | T2STIR | 0.756 | 1.392 | 0.084 | 0.636 | 1.842 | 7.252 |
+| 65 | T2p | 1.523 | 2.102 | 1.631 | 0.579 | 1.380 | 3.072 |
+| 70 | T2STIR | 0.691 | 1.310 | 0.082 | 0.620 | 1.897 | 7.470 |
+| 70 | T2p | 1.416 | 1.978 | 1.544 | 0.562 | 1.397 | 3.167 |
+
+| TEprep (ms) | Lines / N | Normal | Edema | Fat | ΔS | Edema/normal | CNR |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 40 | 64 / 32 | 0.700 | 1.212 | 0.074 | 0.512 | 1.731 | 8.083 |
+| 45 | 64 / 32 | 0.639 | 1.146 | 0.073 | 0.507 | 1.793 | 8.385 |
+| 50 | 64 / 32 | 0.582 | 1.082 | 0.072 | 0.500 | 1.858 | 8.647 |
+| 55 | 64 / 32 | 0.531 | 1.022 | 0.072 | 0.491 | 1.926 | 8.867 |
+| 60 | 64 / 32 | 0.483 | 0.965 | 0.073 | 0.481 | 1.996 | 9.043 |
+
+At 44 lines, T2STIR ΔS is larger than T2p ΔS at each tested TEprep in this
+simulation. The 44-line 60 ms result gives ΔS=0.651 a.u.; this is not
+directly comparable with an absolute signal difference reported in the paper
+because the image units depend on the simulation and reconstruction.
+
+### Experiment B: TI and flip-angle sweeps
+
+At TEprep=60 ms, R=10, N=22, 44 lines, and 60° flip angle, the TI sweep
+explicitly accounts for the 1.3 ms readout TE in its fill delay.
+
+| Target center TI (ms) | Normal | Edema | Fat | ΔS | Edema/normal | CNR |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 105 | 0.921 | 1.574 | 0.239 | 0.653 | 1.709 | 6.529 |
+| 110 | 0.899 | 1.552 | 0.198 | 0.653 | 1.726 | 6.649 |
+| 115 | 0.877 | 1.530 | 0.159 | 0.652 | 1.744 | 6.764 |
+| 120 | 0.856 | 1.507 | 0.124 | 0.652 | 1.762 | 6.873 |
+| 125 | 0.834 | 1.485 | 0.094 | 0.651 | 1.781 | 6.978 |
+| 130 | 0.813 | 1.464 | 0.083 | 0.651 | 1.800 | 7.077 |
+| 135 | 0.792 | 1.442 | 0.102 | 0.650 | 1.821 | 7.168 |
+
+The 64-line flip-angle sweep uses TEprep=60 ms and N=32. The analytical
+fat-null timing is unchanged across these flip-angle cases.
+
+| Flip angle | Normal | Edema | Fat | ΔS | Edema/normal | CNR |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 40° | 0.422 | 0.779 | 0.051 | 0.357 | 1.846 | 7.687 |
+| 50° | 0.466 | 0.891 | 0.062 | 0.426 | 1.915 | 8.463 |
+| 60° | 0.483 | 0.965 | 0.073 | 0.481 | 1.996 | 9.043 |
+| 70° | 0.480 | 1.003 | 0.082 | 0.523 | 2.090 | 9.478 |
+| 80° | 0.463 | 1.015 | 0.089 | 0.551 | 2.191 | 9.788 |
+
+### Experiment C: LFA catalysis ablation
+
+Both cases use TEprep=60 ms, 64 phase lines, and a 60° readout flip angle.
+Background SD is the standard deviation of reconstructed background
+magnitude.
+
+| LFA pulses (R) | Normal | Edema | Fat | ΔS | Edema/normal | Background SD | CNR |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0.528 | 1.048 | 0.458 | 0.519 | 1.982 | 0.397 | 1.351 |
+| 10 | 0.483 | 0.965 | 0.073 | 0.481 | 1.996 | 0.047 | 9.043 |
+
+### Experiment D: Sensitivity and tissue robustness
+
+All rows use the 64-line, TEprep=60 ms baseline unless the case column
+specifies a perturbation. Rounded metrics are reported from the saved
+`experiment_d_sensitivity.json`.
+
+| Perturbation | Setting | Normal | Edema | Fat | ΔS | Edema/normal | CNR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | nominal | 0.483 | 0.965 | 0.073 | 0.481 | 1.996 | 9.043 |
+| TI target offset | −10 ms | 0.509 | 0.992 | 0.087 | 0.483 | 1.949 | 8.875 |
+| TI target offset | +10 ms | 0.458 | 0.937 | 0.105 | 0.479 | 2.047 | 9.177 |
+| Preparation B1 scale | 0.8× | 0.479 | 0.959 | 0.074 | 0.481 | 2.004 | 9.062 |
+| Preparation B1 scale | 1.2× | 0.485 | 0.967 | 0.073 | 0.482 | 1.992 | 9.033 |
+| B0 offset | −20 Hz | 0.411 | 0.870 | 0.106 | 0.459 | 2.116 | 8.135 |
+| B0 offset | −10 Hz | 0.459 | 0.931 | 0.087 | 0.471 | 2.026 | 8.641 |
+| B0 offset | +10 Hz | 0.492 | 0.978 | 0.072 | 0.486 | 1.987 | 8.574 |
+| B0 offset | +20 Hz | 0.480 | 0.950 | 0.087 | 0.470 | 1.979 | 8.230 |
+| Tissue T1/T2 change | Normal and edema −10% | 0.343 | 0.795 | 0.072 | 0.452 | 2.317 | 9.458 |
+| Tissue T1/T2 change | Normal and edema +10% | 0.617 | 1.120 | 0.074 | 0.503 | 1.815 | 8.519 |
+| Tissue T1/T2 change | Normal +10%, edema −10% | 0.617 | 0.828 | 0.074 | 0.211 | 1.341 | 4.016 |
+
+Edema remains brighter than normal myocardium in each tested tissue
+perturbation, including the narrowing case. These are finite simulated
+conditions and do not establish clinical robustness.
+
+## Limitations
+
+- The phantom is synthetic and uses simplified geometry and tissue assumptions.
+- The bSSFP readout does not model motion, blood flow, susceptibility, T2*,
+  coil sensitivities, acceleration, or partial Fourier.
+- B0/B1 and noise studies cover selected simulated conditions only; they are
+  not clinical robustness or scanner validation.
+- Tissue ROI statistics and CNR are tied to the current phantom, sequence,
+  reconstruction, and noise definitions.
+- The current bSSFP phase-encoding implementation supports linear ordering;
+  centric ordering and N=0 are not implemented.
+- Phase 4's default N=22 differs from the Phase 5 default N=32. The effective
+  TI_fill must be calculated using the readout settings actually used.
+
+## Repository layout
 
 ```text
-===================================================================================================
-PHASE 2: Digital Phantom           PHASE 4: T2STIR Preparation         PHASE 5: bSSFP Readout
-(256x256 Grid, 200 mm FOV)         (Adiabatic mBIR-4 + Spoiler)        (Single-Shot Acquisition)
-┌────────────────────────┐         ┌────────────────────────┐          ┌────────────────────────┐
-│ - LV Blood Pool        │         │ rAHP (2.56 ms, 90°)    │          │ TI_fill Wait (RF=0)    │
-│ - Normal Myocardium    │────────►│ gap1 -> AFP1 (180°)    │─────────►│ LFA Catalysis (R=10)   │
-│ - Focal Edema Wedge    │         │ gap2 -> AFP2 (180°)    │          │ Gx/Gy Balanced Readout │
-│ - Epicardial Fat       │         │ gap3 -> AHP (2.56 ms)  │          │ Linear PE (N lines)    │
-│ (18,599 Particles)     │         │ Gx Spoiler (20 mT/m)   │          │ Center ADC at TI_fat   │
-└────────────────────────┘         └────────────────────────┘          └───────────┬────────────┘
-                                                                                   │
-                                                                                   ▼
-===================================================================================================
-PHASE 7: Optimization & Experiments                 PHASE 6: Reconstruction & Analysis
-┌──────────────────────────────────────────────┐    ┌───────────────────────────────────────────┐
-│ Exp A: TEprep Sweep (40-70 ms)               │    │ - 2D IFFT Complex Reconstruction          │
-│ Exp B: Simulated TI & Flip-Angle Sweep       │◄───│ - Magnitude Image Domain (|I|)            │
-│ Exp C: LFA Catalysis Ablation (R=0 vs 10)    │    │ - k-Space Complex Gaussian Noise Model    │
-│ Exp D: B1+/B0/Timing & Tissue Robustness     │    │ - ROI Extraction (Delta S, CR, CNR)       │
-└──────────────────────────────────────────────┘    └───────────────────────────────────────────┘
-Digital Phantom Specifications (Phase 2)
-Constructed on a 
-256
-×
-256
-256×256
- matrix over a 
-200
-×
-200
- mm
-200×200 mm
- Field of View (pixel resolution 
-0.78125
-×
-0.78125
- mm
-0.78125×0.78125 mm
-, embedded in the 
-z
-=
-0
-z=0
- plane). The background (
-46
-,
-937
-46,937
- pixels) is assigned zero signal and excluded from Bloch integration.
-Region	Pixels	Area Fraction	
-T
-1
-T 
-1
-​
- 
- at 
-3
- T
-3 T
- (ms)	
-T
-2
-T 
-2
-​
- 
- at 
-3
- T
-3 T
- (ms)	
-M
-0
-M 
-0
-​
- 
-Source / Justification
-LV Blood Pool	
-6
-,
-936
-6,936
-10.58
-%
-10.58%
-2076.0
-2076.0
-121.0
-121.0
-1.0
-1.0
-Healthy pre-contrast literature starting values
-Normal Myocardium	
-7
-,
-690
-7,690
-11.73
-%
-11.73%
-1139.0
-1139.0
-52.0
-52.0
-1.0
-1.0
-Zhu et al. (2019) physical phantom compartment
-Focal Edema Wedge	
-1
-,
-034
-1,034
-1.58
-%
-1.58%
-1434.0
-1434.0
-75.0
-75.0
-1.0
-1.0
-Zhu et al. (2019) physical phantom compartment
-Epicardial Fat	
-2
-,
-939
-2,939
-4.48
-%
-4.48%
-449.0
-449.0
-53.0
-53.0
-1.0
-1.0
-Rakow-Penner et al. (2006) [Zhu ref 26] at 
-3
- T
-3 T
-Geometry Details: Outer myocardial boundary semi-axes 
-a
-=
-0.52
-,
-b
-=
-0.59
-a=0.52,b=0.59
-; inner LV cavity 
-a
-=
-0.34
-,
-b
-=
-0.40
-a=0.34,b=0.40
-. Edema is constrained to a 
-55
-∘
-55 
-∘
- 
- angular wedge with an inner radial threshold 
-r
-inner
-≥
-1.15
-r 
-inner
-​
- ≥1.15
-, preserving a healthy myocardial rim against the blood pool.
-Getting Started & Installation
-Environment Setup
-Developed and tested under Python 3.11 with pinned versions in requirements.txt:
-# Create and activate Python 3.11 virtual environment
-py -3.11 -m venv .venv311
-.\.venv311\Scripts\Activate.ps1
+src/
+  phantom/                 Phase 2 phantom and generated inputs
+  simulation/              Phase 3 simulator inspection and validation
+  T2STIR/                  Phase 4 preparation, timing, and tests
+  bSSFP/                   Phase 5 readout, reconstruction, and tests
+  phase6_outputs/           Phase 6 saved pipeline results
+  optimization/             Phase 7 experiments and documentation
+results/
+  data/                     CSV, JSON, and NPZ experiment outputs
+  figures/                  Research figures linked below
+```
 
-# Install pinned dependencies
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+## References
 
-Your current README.md is already well-written, honest, and technically sound. It shows maturity by admitting limitations rather than making exaggerated clinical claims.
-However, from an academic and technical standpoint (especially when presenting this project to a professor, external reviewer, or committee), the README can be significantly optimized in four major areas:
-Highlighting your actual findings & quantifiable results upfront (currently, someone has to open images or search CSV files to see what won).
-Presenting the underlying physics & governing equations directly in the README (connecting Zhu et al. (2019) to your code).
-Adding a "Key Technical Insights / Findings" section (e.g., the adiabatic plateau finding, readout perturbation shifting the fat null by 
-+
-4.5
- ms
-+4.5 ms
-, LFA artifact suppression, and bright-blood behavior).
-Improving navigation, visual badges, and architecture diagrams so anyone reading the repository immediately understands how Phase 2 through Phase 7 interconnect.
-1. What Exactly to Add / Modify (Section by Section)
-A. Quick-Glance "Executive Summary / Key Findings" Table
-Right under the project title and research questions, add a summary table showing the actual optimized parameters and improvements. Professors love seeing:
-Edema/Normal Contrast Ratio: Jumped from 
-1.42
-×
-1.42×
- (baseline 
-T
-2
-p
-T 
-2
-​
- p
-) to 
-≥
-2.00
-×
-≥2.00×
- (
-T
-2
-STIR
-T 
-2
-​
- STIR
-).
-Fat Suppression: Suppressed from 
-1.19
-1.19
- (bright on 
-T
-2
-p
-T 
-2
-​
- p
-) down to 
-≤
-0.07
-≤0.07
- on 
-T
-2
-STIR
-T 
-2
-​
- STIR
- (a 
-∼
-16
-×
-∼16×
- reduction).
-Signal Difference (
-Δ
-S
-ΔS
-): Optimal at 
-TE
-prep
-=
-40
- ms
-TE 
-prep
-​
- =40 ms
- (
-Δ
-S
-≈
-0.69
-ΔS≈0.69
-), whereas Contrast Ratio peaks at 
-TE
-prep
-=
-70
- ms
-TE 
-prep
-​
- =70 ms
- (
-CR
-≈
-1.90
-CR≈1.90
-), with 
-TE
-prep
-=
-60
- ms
-TE 
-prep
-​
- =60 ms
- serving as the balanced clinical standard (
-CR
-=
-2.00
-CR=2.00
- at 64 lines).
-B. Core Mathematical Formulations
-Include the core equations in clean LaTeX so the mathematical rigor is evident:
-T
-2
-STIR
-T 
-2
-​
- STIR
- vs. 
-T
-2
-p
-T 
-2
-​
- p
- Preparation Magnetization (Zhu et al. Eq. 1):
-M
-z
-(
-TE
-prep
-)
-=
-±
-M
-0
-e
-−
-TE
-prep
-/
-T
-2
-(
-−
- for 
-T
-2
-STIR
-, 
-+
- for 
-T
-2
-p
-)
-M 
-z
-​
- (TE 
-prep
-​
- )=±M 
-0
-​
- e 
-−TE 
-prep
-​
- /T 
-2
-​
- 
- (− for T 
-2
-​
- STIR, + for T 
-2
-​
- p)
-Analytical Fat-Nulling Inversion Time (Zhu et al. Eq. 2):
-TI
-fat
-=
-T
-1
-,
-fat
-ln
-⁡
-(
-1
-+
-e
-−
-TE
-prep
-/
-T
-2
-,
-fat
-)
-TI 
-fat
-​
- =T 
-1,fat
-​
- ln(1+e 
-−TE 
-prep
-​
- /T 
-2,fat
-​
- 
- )
-Sequence Fill Time (Zhu et al. Eq. 3):
-TI
-fill
-=
-TI
-fat
-−
-(
-R
-+
-N
-)
-⋅
-TR
-TI 
-fill
-​
- =TI 
-fat
-​
- −(R+N)⋅TR
-Image Domain Evaluation Metrics:
-Δ
-S
-=
-∣
-S
-edema
-−
-S
-normal
-∣
-,
-CR
-=
-S
-edema
-S
-normal
-,
-CNR
-=
-∣
-S
-edema
-−
-S
-normal
-∣
-σ
-background
-ΔS=∣S 
-edema
-​
- −S 
-normal
-​
- ∣,CR= 
-S 
-normal
-​
- 
-S 
-edema
-​
- 
-​
- ,CNR= 
-σ 
-background
-​
- 
-∣S 
-edema
-​
- −S 
-normal
-​
- ∣
-​
- 
-C. Highlight Physics & Simulation Insights (The "Aha!" Discoveries)
-Add a dedicated subsection explaining the engineering triumphs discovered during the project:
-The Readout Shift (
-TI
-fat
-=
-130
- ms
-TI 
-fat
-​
- =130 ms
- vs. 
-125.5
- ms
-125.5 ms
-): Explain that analytical Eq. (2) predicts 
-125.5
- ms
-125.5 ms
-, but the full Bloch simulation reveals that the finite 
-R
-=
-10
-R=10
- LFA pulses, pre-center phase encoding lines (
-N
-N
-), and 
-TE
-=
-1.3
- ms
-TE=1.3 ms
- sampling delay push the true fat null to 
-130.0
- ms
-130.0 ms
-—verifying Zhu et al.'s empirical note on page 9.
-mBIR-4 Adiabatic Invariance: Document that switching to the smoother parameterization (
-ξ
-=
-3.0
-,
-tan
-⁡
-κ
-=
-5.0
-ξ=3.0,tanκ=5.0
-) creates a robust adiabatic plateau (
-0.0092
-–
-0.0369
- mT
-0.0092–0.0369 mT
-), preserving 
-M
-z
-≤
-−
-0.993
-M 
-z
-​
- ≤−0.993
- across 
-±
-20
-%
-B
-1
-+
-±20%B 
-1
-+
-​
- 
- variations and 
-[
-−
-10
-,
-+
-20
-]
- Hz
-[−10,+20] Hz
- 
-B
-0
-B 
-0
-​
- 
- field excursions.
-Linear Flip Angle (LFA) Catalysis Necessity: Explain that setting 
-R
-=
-0
-R=0
- causes severe transient oscillations and ghosting (
-0.40
-0.40
- background artifact SD) and destroys fat nulling (
-S
-fat
-=
-0.46
-S 
-fat
-​
- =0.46
-), whereas 
-R
-=
-10
-R=10
- eliminates ringing and restores fat suppression (
-S
-fat
-≤
-0.08
-S 
-fat
-​
- ≤0.08
-).
-Resolution vs. Fill-Time Limit: Clarify why 
-N
-pe
-=
-64
-N 
-pe
-​
- =64
- (
-N
-=
-32
-N=32
-) is optimal at 
-TE
-prep
-=
-60
- ms
-TE 
-prep
-​
- =60 ms
- (
-TI
-fill
-=
-16.26
- ms
-TI 
-fill
-​
- =16.26 ms
-), but 
-N
-pe
-=
-44
-N 
-pe
-​
- =44
- (
-N
-=
-22
-N=22
-) is required for the full 
-TE
-prep
-=
-40
-–
-70
- ms
-TE 
-prep
-​
- =40–70 ms
- sweep because 
-TI
-fat
-TI 
-fat
-​
- 
- drops to 
-106.2
- ms
-106.2 ms
- at 
-TE
-prep
-=
-70
- ms
-TE 
-prep
-​
- =70 ms
-.
-D. Better ASCII Architecture / Sequence Diagram
-Add a timing diagram showing the handoff points:
-Text
-mBIR-4 T2-Prep      Spoiler        TI_fill                bSSFP Readout
-[ rAHP-AFP-AFP-AHP ]─[ Gx=20 mT/m ]─[ Wait (RF=0, G=0) ]─[ LFA (R=10) ]─[ k-space lines (N) ]─★ k-space Center (ky=0)
-├──────── TE_prep ───────┤              │                                                    │    (Fat Null: TI_fat ≈ 130 ms)
-                                        └─── t2stir_prepared_tifill.npz Handoff ─────────────┘
-2. The Optimized, Ready-to-Use README.md
-Here is the revised, complete markdown you can directly replace your existing README.md with (or merge into it):
-Markdown
-# Simulation-Based Optimization of Cardiac MRI Pulse Sequences for Myocardial Edema Detection
+1. Zhu Y, Yang D, Zou L, Chen Y, Liu X, Chung YC. T2STIR preparation for
+   single-shot cardiovascular magnetic resonance myocardial edema imaging.
+   *Journal of Cardiovascular Magnetic Resonance*. 2019;21:72.
+   [doi:10.1186/s12968-019-0583-y](https://doi.org/10.1186/s12968-019-0583-y).
+2. Jenista ER, Rehwald WG, Chen EL, et al. Motion and flow insensitive
+   adiabatic T2-preparation module for cardiac MR imaging at 3 Tesla.
+   *Magnetic Resonance in Medicine*. 2013;70(5):1360–1368.
+   [doi:10.1002/mrm.24584](https://doi.org/10.1002/mrm.24584).
+3. Rakow-Penner R, Daniel B, Yu H, et al. Relaxation times of breast tissue
+   at 1.5T and 3T measured using IDEAL. *Journal of Magnetic Resonance
+   Imaging*. 2006;23(1):87–91.
+   [doi:10.1002/jmri.20469](https://doi.org/10.1002/jmri.20469).
 
-[![Python 3.11](https://img.shields.io/badge/python-3.11-blue.svg)](https://www.python.org/)
-[![TensorFlow 2.15](https://img.shields.io/badge/tensorflow-2.15.1-orange.svg)](https://www.tensorflow.org/)
-[![CMRsim 0.31](https://img.shields.io/badge/CMRsim-0.31-green.svg)](https://github.com/mrphysics-bonn/cmrsim)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-
-An end-to-end, physics-grounded numerical simulation framework modeling magnetization dynamics, radiofrequency (RF) preparation, and single-shot balanced Steady-State Free Precession (bSSFP) readout for detecting **myocardial edema** in acute myocardial infarction (AMI).
-
-Built using **CMRsim** (Bloch equation numerical integration), this study investigates the simultaneous exploitation of elevated $T_1$ and $T_2$ relaxation times in edematous myocardium using an adiabatic $\text{T}_2\text{STIR}$ preparation compared to conventional $\text{T}_2\text{p-bSSFP}$, based on the clinical methodology introduced by [Zhu et al. (2019)](https://doi.org/10.1186/s12968-019-0583-y).
-
-> **Disclaimer:** This project is intended for method development, pulse sequence design, and hypothesis generation. The simulated images and values are generated from a controlled digital phantom and are not scanner measurements or clinically validated predictions.
-
----
-
-## Table of Contents
-- [Executive Summary & Key Results](#executive-summary--key-results)
-- [Scientific Background & Governing Physics](#scientific-background--governing-physics)
-- [Research Questions](#research-questions)
-- [End-to-End Architecture & Workflow](#end-to-end-architecture--workflow)
-- [Digital Phantom Specifications (Phase 2)](#digital-phantom-specifications-phase-2)
-- [Getting Started & Installation](#getting-started--installation)
-- [Running the Workflow](#running-the-workflow)
-- [Phase 7 Experimental Results & Discussion](#phase-7-experimental-results--discussion)
-  - [Exp A: TEprep & Preparation Mode Sweep](#exp-a-teprep--preparation-mode-sweep)
-  - [Exp B: True Simulated TI Tuning & Flip Angle Optimization](#exp-b-true-simulated-ti-tuning--flip-angle-optimization)
-  - [Exp C: LFA Catalysis Ablation (Artifact Suppression)](#exp-c-lfa-catalysis-ablation-artifact-suppression)
-  - [Exp D: Hardware Sensitivity & Biological Robustness](#exp-d-hardware-sensitivity--biological-robustness)
-- [Selected Research Figures](#selected-research-figures)
-- [Key Insights & Findings](#key-insights--findings)
-- [Limitations & Future Extensions](#limitations--future-extensions)
-- [Repository Structure](#repository-structure)
-- [References](#references)
-
----
-
-## Executive Summary & Key Results
-
-| Metric / Parameter | Baseline $\text{T}_2\text{p-bSSFP}$ | Nominal $\text{T}_2\text{STIR-bSSFP}$ (Eq. 2) | Optimized $\text{T}_2\text{STIR-bSSFP}$ (Tuned) | Physical Impact |
-| :--- | :---: | :---: | :---: | :--- |
-| **Preparation Mode** | $+M_z$ Tip-Up | Inverted $-M_z$ (Zhu Eq. 1) | Inverted $-M_z$ (Zhu Eq. 1) | Flips $M_z$ so both $T_1$ and $T_2$ increase edema contrast |
-| **$\text{TE}_{\text{prep}}$ / Readout Matrix** | $60\text{ ms}$ / $64 \times 128$ | $60\text{ ms}$ / $64 \times 128$ | **$60\text{ ms}$** / **$64 \times 128$** | Optimal clinical balance between $\Delta S$ and Contrast Ratio |
-| **Fat Inversion Time ($\text{TI}_{\text{fat}}$)** | N/A ($0\text{ ms}$ wait) | $125.46\text{ ms}$ (Analytical) | **$130.00\text{ ms}$ (Simulated)** | Accounts for $+1.3\text{ ms}$ center ADC offset & $R+N$ RF pulses |
-| **Fill Delay ($\text{TI}_{\text{fill}}$)** | $0\text{ ms}$ | $16.26\text{ ms}$ | **$20.80\text{ ms}$** | Derived via $\text{TI}_{\text{fill}} = \text{TI}_{\text{fat}} - (R+N)\cdot\text{TR}$ |
-| **bSSFP Flip Angle ($\alpha$)** | $60^\circ$ | $60^\circ$ | **$60^\circ$** | Balances contrast against SAR and fat breakthrough |
-| **Normal Myocardium Signal** | $1.038$ | $0.483$ | **$0.470$** | Suppressed closer to zero by partial $T_1$ recovery |
-| **Edema Signal** | $1.478$ | $0.965$ | **$0.962$** | Remains hyperintense due to elevated $T_1$ & $T_2$ |
-| **Epicardial Fat Signal** | **$1.191$ (Bright)** | $0.073$ (Low) | **$\le 0.050$ (Nulled)** | Fat is suppressed by $\mathbf{> 16\times}$ compared to $\text{T}_2\text{p}$ |
-| **Edema / Myo Contrast Ratio** | **$1.42\times$** | **$2.00\times$** | **$\mathbf{2.05\times}$** | **$+44\%$ relative improvement in tissue differentiation** |
-
----
-
-## Scientific Background & Governing Physics
-
-Myocardial edema following acute myocardial infarction exhibits **concomitant elevations in both $T_1$ and $T_2$ relaxation times**. Conventional bSSFP cine signal is governed by $\sqrt{T_2 / T_1}$, meaning the increase in $T_1$ attenuates the contrast generated by $T_2$ elevation. Furthermore, standard $\text{T}_2\text{p-bSSFP}$ fails to suppress epicardial fat, creating diagnostic ambiguity at myocardial boundaries.
-
-### Governing Equations
-
-1. **$\text{T}_2\text{STIR}$ Magnetization Preparation ([Zhu et al., Eq. 1](https://doi.org/10.1186/s12968-019-0583-y)):**
-   Unlike standard $\text{T}_2\text{p}$ which restores transverse magnetization to $+z$, $\text{T}_2\text{STIR}$ drives magnetization onto the $-z$ axis:
-   $$M_z(\text{TE}_{\text{prep}}) = \pm M_0 \, e^{-\text{TE}_{\text{prep}} / T_2} \quad \begin{cases} -M_0 \, e^{-\text{TE}_{\text{prep}} / T_2} & \text{for } \text{T}_2\text{STIR} \\ +M_0 \, e^{-\text{TE}_{\text{prep}} / T_2} & \text{for } \text{T}_2\text{p} \end{cases}$$
-
-2. **Analytical Fat-Null Inversion Time ([Zhu et al., Eq. 2](https://doi.org/10.1186/s12968-019-0583-y)):**
-   Applying standard $T_1$ recovery $M_z(t) = M_0(1 - e^{-t/T_1}) + M_z(0)e^{-t/T_1}$ with $M_z(0) = -M_0 e^{-\text{TE}_{\text{prep}}/T_{2,\text{fat}}}$ yields the exact zero-crossing time:
-   $$\text{TI}_{\text{fat}} = T_{1,\text{fat}} \ln\left(1 + e^{-\text{TE}_{\text{prep}} / T_{2,\text{fat}}}\right)$$
-
-3. **Readout Fill Time ([Zhu et al., Eq. 3](https://doi.org/10.1186/s12968-019-0583-y)):**
-   To ensure the center of $k$-space ($k_y = 0$) coincides exactly with the fat null point, the dead-time delay $\text{TI}_{\text{fill}}$ between preparation and readout must satisfy:
-   $$\text{TI}_{\text{fill}} = \text{TI}_{\text{fat}} - (R + N) \cdot \text{TR}$$
-   where $R$ is the number of linear flip angle (LFA) catalysis pulses, $N$ is the number of phase-encoding lines acquired prior to the $k$-space centerline, and $\text{TR}$ is the repetition time.
-
----
-
-## Research Questions
-
-1. **Contrast Mechanism:** How do $\text{T}_2\text{STIR}$ and $\text{T}_2\text{p}$ preparations compare across different preparation times ($\text{TE}_{\text{prep}} = 40\text{–}70\text{ ms}$), and why does inverting magnetization to $-z$ synergistically amplify edema contrast?
-2. **Readout Coupling:** How do bSSFP LFA warm-up pulses ($R$), phase-encoding lines before center ($N$), and center ADC sampling delay ($\text{TE}$) perturb fat nulling away from analytical theory?
-3. **Artifact Mitigation:** What role does LFA catalysis play in suppressing transient bSSFP signal oscillations and background ghosting?
-4. **Clinical Robustness:** How sensitive is the sequence to $B_1^+$ transmit inhomogeneity, local $B_0$ off-resonance, timing jitter ($\pm 10\text{ ms}$), and biological tissue variation ($\pm 10\% T_1/T_2$)?
-
----
-
-## End-to-End Architecture & Workflow
-
-```text
-===================================================================================================
-PHASE 2: Digital Phantom           PHASE 4: T2STIR Preparation         PHASE 5: bSSFP Readout
-(256x256 Grid, 200 mm FOV)         (Adiabatic mBIR-4 + Spoiler)        (Single-Shot Acquisition)
-┌────────────────────────┐         ┌────────────────────────┐          ┌────────────────────────┐
-│ - LV Blood Pool        │         │ rAHP (2.56 ms, 90°)    │          │ TI_fill Wait (RF=0)    │
-│ - Normal Myocardium    │────────►│ gap1 -> AFP1 (180°)    │─────────►│ LFA Catalysis (R=10)   │
-│ - Focal Edema Wedge    │         │ gap2 -> AFP2 (180°)    │          │ Gx/Gy Balanced Readout │
-│ - Epicardial Fat       │         │ gap3 -> AHP (2.56 ms)  │          │ Linear PE (N lines)    │
-│ (18,599 Particles)     │         │ Gx Spoiler (20 mT/m)   │          │ Center ADC at TI_fat   │
-└────────────────────────┘         └────────────────────────┘          └───────────┬────────────┘
-                                                                                   │
-                                                                                   ▼
-===================================================================================================
-PHASE 7: Optimization & Experiments                 PHASE 6: Reconstruction & Analysis
-┌──────────────────────────────────────────────┐    ┌───────────────────────────────────────────┐
-│ Exp A: TEprep Sweep (40-70 ms)               │    │ - 2D IFFT Complex Reconstruction          │
-│ Exp B: Simulated TI & Flip-Angle Sweep       │◄───│ - Magnitude Image Domain (|I|)            │
-│ Exp C: LFA Catalysis Ablation (R=0 vs 10)    │    │ - k-Space Complex Gaussian Noise Model    │
-│ Exp D: B1+/B0/Timing & Tissue Robustness     │    │ - ROI Extraction (Delta S, CR, CNR)       │
-└──────────────────────────────────────────────┘    └───────────────────────────────────────────┘
-Digital Phantom Specifications (Phase 2)
-Constructed on a 
-256
-×
-256
-256×256
- matrix over a 
-200
-×
-200
- mm
-200×200 mm
- Field of View (pixel resolution 
-0.78125
-×
-0.78125
- mm
-0.78125×0.78125 mm
-, embedded in the 
-z
-=
-0
-z=0
- plane). The background (
-46
-,
-937
-46,937
- pixels) is assigned zero signal and excluded from Bloch integration.
-Region	Pixels	Area Fraction	
-T
-1
-T 
-1
-​
- 
- at 
-3
- T
-3 T
- (ms)	
-T
-2
-T 
-2
-​
- 
- at 
-3
- T
-3 T
- (ms)	
-M
-0
-M 
-0
-​
- 
-Source / Justification
-LV Blood Pool	
-6
-,
-936
-6,936
-10.58
-%
-10.58%
-2076.0
-2076.0
-121.0
-121.0
-1.0
-1.0
-Healthy pre-contrast literature starting values
-Normal Myocardium	
-7
-,
-690
-7,690
-11.73
-%
-11.73%
-1139.0
-1139.0
-52.0
-52.0
-1.0
-1.0
-Zhu et al. (2019) physical phantom compartment
-Focal Edema Wedge	
-1
-,
-034
-1,034
-1.58
-%
-1.58%
-1434.0
-1434.0
-75.0
-75.0
-1.0
-1.0
-Zhu et al. (2019) physical phantom compartment
-Epicardial Fat	
-2
-,
-939
-2,939
-4.48
-%
-4.48%
-449.0
-449.0
-53.0
-53.0
-1.0
-1.0
-Rakow-Penner et al. (2006) [Zhu ref 26] at 
-3
- T
-3 T
-Geometry Details: Outer myocardial boundary semi-axes 
-a
-=
-0.52
-,
-b
-=
-0.59
-a=0.52,b=0.59
-; inner LV cavity 
-a
-=
-0.34
-,
-b
-=
-0.40
-a=0.34,b=0.40
-. Edema is constrained to a 
-55
-∘
-55 
-∘
- 
- angular wedge with an inner radial threshold 
-r
-inner
-≥
-1.15
-r 
-inner
-​
- ≥1.15
-, preserving a healthy myocardial rim against the blood pool.
-Getting Started & Installation
-Environment Setup
-Developed and tested under Python 3.11 with pinned versions in requirements.txt:
-Powershell
-# Create and activate Python 3.11 virtual environment
-py -3.11 -m venv .venv311
-.\.venv311\Scripts\Activate.ps1
-
-# Install pinned dependencies
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-Dependency Stack
-CMRsim 0.31: GPU/CPU Bloch simulation operators (cmrsim.bloch.GeneralBlochOperator)
-TensorFlow 2.15.1: Computational backend for tensorized Bloch integration
-NumPy 1.26.4 & SciPy 1.12.0: Matrix operations, timing quantization, and optimization
-Matplotlib 3.8.4: Automated figure generation and color mapping
-Running the Workflow
-1. End-to-End Pipeline Execution
-Run the full 
-T
-2
-STIR-bSSFP
-T 
-2
-​
- STIR-bSSFP
- preparation, acquisition, and reconstruction pipeline:
- .\.venv311\Scripts\python.exe .\src\full_sequence_pipeline.py
- To run the baseline 
-T
-2
-p-bSSFP
-T 
-2
-​
- p-bSSFP
- sequence for comparison:
-
-.\.venv311\Scripts\python.exe -c "from src.full_sequence_pipeline import FullSequenceConfig, run_full_sequence; run_full_sequence(FullSequenceConfig(preparation_mode='T2p'))"
-2. Standalone Preparation & Readout
-Execute Phase 4 preparation and Phase 5 readout independently:
-Powershell
-# Phase 4: Run mBIR-4 preparation on 18,599 particles
-.\.venv311\Scripts\python.exe .\src\T2STIR\run_phantom_t2stir.py
-
-# Phase 5: Run bSSFP readout and 2D IFFT reconstruction
-.\.venv311\Scripts\python.exe -m src.bSSFP.run_t2stir_bssfp
-3. Run Phase 7 Optimization Suite
-Run Experiments A, B, C, and D sequentially:
-Powershell
-.\.venv311\Scripts\python.exe -m src.optimization.run_experiments
-4. Run the Full Unit Test Suite
-Verify numerical accuracy across all modules:
-Powershell
-.\.venv311\Scripts\python.exe .\src\T2STIR\tests\test_adiabatic_pulses.py
-.\.venv311\Scripts\python.exe .\src\T2STIR\tests\test_mbir4_prep.py
-.\.venv311\Scripts\python.exe .\src\T2STIR\tests\test_spoiler.py
-.\.venv311\Scripts\python.exe .\src\T2STIR\tests\test_t2stir_full_prep.py
-.\.venv311\Scripts\python.exe .\src\bSSFP\tests\test_readout.py
-.\.venv311\Scripts\python.exe .\src\optimization\tests\test_noise_model.py
-Phase 7 Experimental Results & Discussion
-Exp A: TEprep & Preparation Mode Sweep
-Objective: Reproduce Zhu et al. Fig. 2 across 
-TE
-prep
-=
-40
-–
-70
- ms
-TE 
-prep
-​
- =40–70 ms
- at 44 phase lines (
-N
-=
-22
-N=22
-) and 64 phase lines (
-N
-=
-32
-N=32
-).
-TE
-prep
-TE 
-prep
-​
- 
- (ms)	Mode	Phase Lines (
-N
-N
-)	
-TI
-fat
-TI 
-fat
-​
- 
- (ms)	
-TI
-fill
-TI 
-fill
-​
- 
- (ms)	
-S
-normal
-S 
-normal
-​
- 
-S
-edema
-S 
-edema
-​
- 
-S
-fat
-S 
-fat
-​
- 
-Δ
-S
-ΔS
- (a.u.)	Contrast Ratio	CNR
-40	
-T
-2
-STIR
-T 
-2
-​
- STIR
-44 (22)	
-173.03
-173.03
-89.83
-89.83
-1.179
-1.179
-1.871
-1.871
-0.102
-0.102
-0.691
-0.691
-1.59
-×
-1.59×
-14.01
-14.01
-50	
-T
-2
-STIR
-T 
-2
-​
- STIR
-44 (22)	
-147.63
-147.63
-64.43
-64.43
-0.988
-0.988
-1.664
-1.664
-0.094
-0.094
-0.676
-0.676
-1.68
-×
-1.68×
-13.69
-13.69
-60	
-T
-2
-STIR
-T 
-2
-​
- STIR
-44 (22)	
-125.46
-125.46
-42.26
-42.26
-0.827
-0.827
-1.478
-1.478
-0.086
-0.086
-0.651
-0.651
-1.79
-×
-1.79×
-13.19
-13.19
-60	
-T
-2
-STIR
-T 
-2
-​
- STIR
-64 (32)	
-125.46
-125.46
-16.26
-16.26
-0.483
-0.483
-0.965
-0.965
-0.073
-0.073
-0.482
-0.482
-2.00
-×
-2.00×
-9.52
-9.52
-70	
-T
-2
-STIR
-T 
-2
-​
- STIR
-44 (22)	
-106.23
-106.23
-23.03
-23.03
-0.691
-0.691
-1.310
-1.310
-0.082
-0.082
-0.620
-0.620
-1.90
-×
-1.90×
-12.56
-12.56
-40	
-T
-2
-p
-T 
-2
-​
- p
-44 (22)	N/A	
-0.00
-0.00
-1.602
-1.602
-2.235
-2.235
-1.689
-1.689
-0.633
-0.633
-1.28
-×
-1.28×
-12.47
-12.47
-60	
-T
-2
-p
-T 
-2
-​
- p
-44 (22)	N/A	
-0.00
-0.00
-1.641
-1.641
-2.235
-2.235
-1.726
-1.726
-0.594
-0.594
-1.36
-×
-1.36×
-11.88
-11.88
-60	
-T
-2
-p
-T 
-2
-​
- p
-64 (32)	N/A	
-0.00
-0.00
-1.038
-1.038
-1.478
-1.478
-1.191
-1.191
-0.441
-0.441
-1.42
-×
-1.42×
-8.90
-8.90
-Physics Finding: 
-Δ
-S
-ΔS
- peaks at 
-TE
-prep
-=
-40
- ms
-TE 
-prep
-​
- =40 ms
- because less transverse 
-T
-2
-T 
-2
-​
- 
- decay occurs. Conversely, Contrast Ratio peaks at 
-TE
-prep
-=
-70
- ms
-TE 
-prep
-​
- =70 ms
- because shorter-
-T
-2
-T 
-2
-​
- 
- normal myocardium decays closer to zero in the ratio denominator.
-Line Count Impact: At 
-64
-64
- lines (
-3.12
- mm
-3.12 mm
- pixel height), spatial definition is substantially improved over 
-44
-44
- lines (
-4.55
- mm
-4.55 mm
-), elevating the Contrast Ratio to 
-2.00
-×
-2.00×
- while maintaining 
-TI
-fill
-=
-16.26
- ms
->
-0
-TI 
-fill
-​
- =16.26 ms>0
-.
-Exp B: True Simulated TI Tuning & Flip Angle Optimization
-Objective: Identify the empirical fat null at k-space center and justify the 
-α
-=
-60
-∘
-α=60 
-∘
- 
- bSSFP flip angle.
-TI
-fat
-TI 
-fat
-​
- 
- Valley: Analytical Eq. (2) estimates 
-TI
-fat
-=
-125.46
- ms
-TI 
-fat
-​
- =125.46 ms
-. In simulation, accounting for the 
-R
-=
-10
-R=10
- LFA pulses, 
-N
-=
-32
-N=32
- phase-encode pulses, and the center-sample offset (
-TE
-=
-1.3
- ms
-TE=1.3 ms
-) shifts the true fat minimum to 
-TI
-fat
-≈
-130.0
- ms
-TI 
-fat
-​
- ≈130.0 ms
- (
-S
-fat
-=
-0.050
-S 
-fat
-​
- =0.050
-).
-Flip Angle Trade-off: As 
-α
-α
- increases from 
-40
-∘
-→
-80
-∘
-40 
-∘
- →80 
-∘
- 
-, 
-Δ
-S
-ΔS
- increases from 
-0.355
-→
-0.550
-0.355→0.550
-, and Contrast Ratio climbs from 
-1.85
-→
-2.19
-1.85→2.19
-. However, fat signal increases from 
-0.051
-→
-0.089
-0.051→0.089
-. 
-α
-=
-60
-∘
-α=60 
-∘
- 
- represents the optimal clinical balance between contrast enhancement, fat suppression, and patient RF power deposition (SAR).
-Exp C: LFA Catalysis Ablation (Artifact Suppression)
-Objective: Quantify the necessity of the 
-R
-=
-10
-R=10
- Linear Flip Angle preparation ramp.
-Condition	
-S
-normal
-S 
-normal
-​
- 
-S
-edema
-S 
-edema
-​
- 
-S
-fat
-S 
-fat
-​
- 
-Background Noise SD	Visual Quality
-R
-=
-0
-R=0
- (Ablated)	
-0.526
-0.526
-1.042
-1.042
-0.457
-0.457
-0.396
-0.396
-Severe concentric ghosting and edge distortion
-R
-=
-10
-R=10
- (Catalyzed)	
-0.483
-0.483
-0.965
-0.965
-0.073
-0.073
-0.048
-0.048
-Sharp myocardial boundaries; zero ringing
-Physics Finding: Without LFA catalysis, the sudden transition from inversion recovery to periodic 
-60
-∘
-60 
-∘
- 
- excitation causes large transient oscillations in 
-M
-x
-y
-M 
-xy
-​
- 
-. These oscillations map into phase-encoding errors that generate ghosting across the FOV and disrupt fat nulling.
-Exp D: Hardware Sensitivity & Biological Robustness
-Objective: Evaluate sequence stability under scanner imperfections and patient tissue variability.
-B
-1
-+
-B 
-1
-+
-​
- 
- Inhomogeneity (
-±
-20
-%
-±20%
- Power Variation):
-At 
-0.8
-×
-,
-1.0
-×
-,
-1.2
-×
-0.8×,1.0×,1.2×
- nominal 
-B
-1
-B 
-1
-​
- 
-, 
-Δ
-S
-ΔS
- is identical at 
-0.481
- a.u.
-0.481 a.u.
-. The adiabatic 
-mBIR-4
-mBIR-4
- pulse completely prevents flip-angle-dependent shading.
-B
-0
-B 
-0
-​
- 
- Off-Resonance (
-−
-20
- to 
-+
-20
- Hz
-−20 to +20 Hz
-):
-Δ
-S
-ΔS
- remains stable between 
-0.458
-0.458
- and 
-0.485
- a.u.
-0.485 a.u.
-, proving immunity to local susceptibility gradients near the lung interface under standard local shimming.
-Biological Tissue Variation (
-±
-10
-%
-T
-1
-/
-T
-2
-±10%T 
-1
-​
- /T 
-2
-​
- 
-):
-Evaluated across four biological states: nominal, both 
-−
-10
-%
-−10%
-, both 
-+
-10
-%
-+10%
-, and worst-case narrowing (Normal 
-+
-10
-%
-+10%
-, Edema 
-−
-10
-%
-−10%
-).
-Result: PASS across all conditions. In the worst-case narrowing case, edema signal (
-0.828
-0.828
-) remains well above normal myocardium (
-0.617
-0.617
-).
 ## Selected Research Figures
 
-### 1. Primary Method Comparison: Baseline T2p vs. Nominal & Tuned T2STIR
-Reconstructed magnitude images comparing the baseline T2p sequence with nominal and fine-tuned T2STIR-bSSFP:
+### 1. Primary Method Comparison: Baseline T2p vs. Nominal and Tuned T2STIR
+
+Reconstructed magnitude images comparing baseline T2p with nominal and
+fine-tuned T2STIR-bSSFP.
+
 ![Baseline T2p and nominal/tuned T2STIR comparison](results/figures/final_optimized_comparison.png)
 
-### 2. Sequence Timing & Waveform Architecture
-Optimized T2STIR preparation waveforms, spoiler gradient, and bSSFP readout timing:
-![Optimized T2STIR preparation, acquired k-space, and sequence timing](results/figures/optimized_sequence.png)
-*(Detailed adiabatic mBIR-4 RF pulse shapes and spoiler profiles are also available at `src/T2STIR/phase4_t2stir_outputs/fig1b_t2stir_waveforms.png`)*
+### 2. Sequence Timing and Waveform Architecture
 
-### 3. TEprep Optimization Sweep (Reproduction of Zhu et al. Fig. 2)
-Comparison of T2STIR-bSSFP vs. T2p-bSSFP across TEprep = 40–70 ms showing Delta S, Contrast Ratio, and k-space-noise CNR:
+Optimized T2STIR preparation waveforms, spoiler gradient, and bSSFP readout
+timing.
+
+![Optimized T2STIR preparation, acquired k-space, and sequence timing](results/figures/optimized_sequence.png)
+
+Detailed mBIR-4 RF pulse shapes and spoiler profiles are also available in
+[`src/T2STIR/phase4_t2stir_outputs/fig1b_t2stir_waveforms.png`](src/T2STIR/phase4_t2stir_outputs/fig1b_t2stir_waveforms.png).
+
+### 3. TEprep Optimization Sweep
+
+T2STIR-bSSFP and T2p-bSSFP comparisons across TEprep settings, including
+edema-normal signal difference, contrast ratio, and CNR.
+
 ![TEprep sweep comparing T2STIR-bSSFP and T2p-bSSFP](results/figures/grid_search.png)
 
-### 4. Parameter Tuning: Simulated TI Valley & Flip Angle Sweep
-Direct simulation tuning of the fat null point (accounting for readout excitation offset) and flip-angle trade-off:
+### 4. Simulated TI and Flip-Angle Tuning
+
+Simulated fat-null timing and the bSSFP flip-angle trade-off.
+
 ![Target TI and bSSFP flip-angle sweeps](results/figures/parameter_tuning.png)
 
-### 5. Transient Artifact Suppression (LFA Catalysis Ablation)
-Comparison of reconstructed images and background artifact variance with (R=10) and without (R=0) Linear Flip Angle ramp:
+### 5. LFA Catalysis Ablation
+
+Reconstructed images and background variation with and without LFA catalysis.
+
 ![LFA catalysis ablation at two pulse counts](results/figures/lfa_ablation.png)
 
-### 6. Hardware Sensitivity & Biological Tissue Robustness
-Validation of contrast stability under B1+ transmit variations (+/-20%), local B0 off-resonance (+/-20 Hz), timing error (+/-10 ms), and biological T1/T2 perturbations (+/-10%):
-![TI, B1/B0, and tissue-relaxation sensitivity](results/figures/sensitivity_and_robustness.png)
-Key Insights & Findings
-Synergistic Contrast Mechanism: In myocardial edema, both 
-T
-1
-T 
-1
-​
- 
- and 
-T
-2
-T 
-2
-​
- 
- increase. Tipping magnetization onto 
-−
-z
-−z
- causes longer-
-T
-2
-T 
-2
-​
- 
- edema to retain greater negative amplitude after preparation, while longer-
-T
-1
-T 
-1
-​
- 
- edema recovers slower toward zero during the inversion delay. Magnitude reconstruction inverts this signed difference, producing 
-2.00
-×
-2.00×
- contrast compared to 
-1.42
-×
-1.42×
- in 
-T
-2
-p
-T 
-2
-​
- p
-.
-Simulation-Based vs. Analytical Nulling: Analytical formulas neglect the RF excitations occurring between the end of preparation and the 
-k
-k
--space center. Full Bloch integration reveals that fat nulling is optimal at 
-TI
-fat
-≈
-130
- ms
-TI 
-fat
-​
- ≈130 ms
-, confirming the empirical window (
-110
-–
-130
- ms
-110–130 ms
-) reported by Zhu et al.
-Adiabatic Transmit Insensitivity: At 
-3
- T
-3 T
-, chest dielectric resonance degrades 
-B
-1
-+
-B 
-1
-+
-​
- 
- homogeneity. 
-mBIR-4
-mBIR-4
- adiabatic pulses operate on a wide plateau (
-ξ
-=
-3.0
-,
-tan
-⁡
-κ
-=
-5.0
-ξ=3.0,tanκ=5.0
-), ensuring uniform inversion across 
-±
-20
-%
-B
-1
-+
-±20%B 
-1
-+
-​
- 
- variations where conventional rectangular pulses fail.
-Bright-Blood Clinical Limitation: LV cavity blood exhibits high signal (
-S
-blood
-≈
-1.70
-–
-2.95
-S 
-blood
-​
- ≈1.70–2.95
-), exceeding edema intensity (
-S
-edema
-≈
-0.96
-–
-1.87
-S 
-edema
-​
- ≈0.96–1.87
-). This confirms the clinical trade-off noted by Zhu et al.: single-shot bright-blood 
-T
-2
-STIR-bSSFP
-T 
-2
-​
- STIR-bSSFP
- requires a preserved sub-endocardial myocardial rim to distinguish focal edema from adjacent intracavitary blood.
-Limitations & Future Extensions
-Static Phantom Geometry: The model is evaluated on a synthetic 2D phantom (
-z
-=
-0
-z=0
-) with uniform proton density (
-M
-0
-=
-1
-M 
-0
-​
- =1
-) and does not simulate cardiac contraction, respiratory motion, or blood flow.
-Off-Resonance in bSSFP Readout: The simulation models 
-B
-0
-B 
-0
-​
- 
- off-resonance during 
-mBIR-4
-mBIR-4
- preparation, but assumes perfect on-resonance during bSSFP readout. Investigating dark banding artifacts at 
-3
- T
-3 T
- (
-Δ
-f
-=
-±
-1
-/
-(
-2
-TR
-)
-≈
-±
-192
- Hz
-Δf=±1/(2TR)≈±192 Hz
-) remains an area for future work.
-Parallel Imaging & Centric Ordering: The current single-shot readout implements linear phase encoding (
-64
-×
-128
-64×128
-). Incorporating centric reordering (
-N
-=
-0
-N=0
-) or GRAPPA rate 2 would shorten the readout duration and allow isotropic 
-256
-×
-256
-256×256
- resolution.
-Repository Structure
-Text
-References
-Zhu Y, Yang D, Zou L, Chen Y, Liu X, Chung YC. 
-T
-2
-STIR
-T 
-2
-​
- STIR
- preparation for single-shot cardiovascular magnetic resonance myocardial edema imaging. J Cardiovasc Magn Reson. 2019;21(1):72. DOI: 10.1186/s12968-019-0583-y
-Jenista ER, Rehwald WG, Chen EL, et al. Motion and flow insensitive adiabatic T2-preparation module for cardiac MR imaging at 3 Tesla. Magn Reson Med. 2013;70(5):1360–1368. DOI: 10.1002/mrm.24584
-Rakow-Penner R, Daniel B, Yu H, et al. Relaxation times of breast tissue at 1.5T and 3T measured using IDEAL. J Magn Reson Imaging. 2006;23(1):87–91. DOI: 10.1002/jmri.20469
-Nishimura DG. Principles of Magnetic Resonance Imaging. Stanford University, 2010.
-Code
----
+### 6. Hardware Sensitivity and Tissue Robustness
 
-### What Makes This Optimized README Great:
-1. **Academic Credibility:** It starts with a publication-style executive table comparing $\text{T}_2\text{STIR}$ against $\text{T}_2\text{p}$, immediately showing the $+44\%$ contrast ratio improvement.
-2. **Direct Connection to Equations:** It gives Zhu et al. Eqs. 1, 2, and 3 in clean LaTeX so the mathematical derivation is unmistakable.
-3. **Detailed Findings Table:** It includes the exact numbers from your Phase 7 runs across $\text{TE}_{\text{prep}} = 40\text{–}70\text{ ms}$.
-4. **Highlights Your Hard Work:** It explains *why* you chose $\xi=3.0$, *why* $R=10$ is required, and *why* simulation shifts $\text{TI}_{\text{fat}}$ from $125.5\text{ ms}$ to $130.0\text{ ms}$.
-5. **Clear Instructions:** Any colleague or professor can clone your repository, run `pip install`, and reproduce all four experiment figures with two commands.
+Simulated contrast sensitivity to B1 scaling, B0 offsets, timing, and tissue
+relaxation variation.
+
+![TI, B1/B0, and tissue-relaxation sensitivity](results/figures/sensitivity_and_robustness.png)
