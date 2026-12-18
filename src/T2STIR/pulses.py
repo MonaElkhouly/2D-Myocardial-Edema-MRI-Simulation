@@ -392,9 +392,9 @@ def build_ahp(
 
 __all__ = [
     "AdiabaticPulseSegment",
-    "integrate_frequency_modulation",
-    "make_complex_rf",
-    "build_rahp",
     "build_afp",
     "build_ahp",
+    "build_rahp",
+    "integrate_frequency_modulation",
+    "make_complex_rf",
 ]

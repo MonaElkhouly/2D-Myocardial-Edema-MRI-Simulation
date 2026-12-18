@@ -329,10 +329,10 @@ def analytical_mz_after_ti(
 __all__ = [
     "MBIR4Timing",
     "T2STIRTimingPlan",
+    "analytical_mz_after_mbir4",
+    "analytical_mz_after_ti",
+    "build_t2stir_timing_plan",
     "compute_mbir4_gaps",
     "compute_ti_fat",
     "compute_ti_fill",
-    "build_t2stir_timing_plan",
-    "analytical_mz_after_mbir4",
-    "analytical_mz_after_ti",
 ]

@@ -1,8 +1,8 @@
 """CMRsim execution, phantom handling, and tissue-wise summaries."""
 
 from dataclasses import dataclass
-from pathlib import Path
 from numbers import Integral, Real
+from pathlib import Path
 from time import perf_counter
 
 import cmrsim
@@ -486,14 +486,14 @@ def save_prepared_particles(
 
 
 __all__ = [
-    "TissueStats",
     "T2STIRSimulationResult",
+    "TissueStats",
     "load_phantom_particles",
-    "make_single_spin_particles",
     "make_reference_4tissue_particles",
-    "sample_phantom_particles",
+    "make_single_spin_particles",
     "run_bloch_waveforms",
-    "summarize_by_tissue",
     "run_t2stir_preparation",
+    "sample_phantom_particles",
     "save_prepared_particles",
+    "summarize_by_tissue",
 ]

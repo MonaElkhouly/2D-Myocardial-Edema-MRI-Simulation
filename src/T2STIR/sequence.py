@@ -20,8 +20,8 @@ from .config import (
     DELTA_OMEGA_MAX_RAD_PER_MS,
     PHASE_OFFSETS_BY_MODE_RAD,
     RAHP_DURATION_MS,
-    TANH_XI,
     TAN_KAPPA,
+    TANH_XI,
 )
 from .pulses import AdiabaticPulseSegment, build_afp, build_ahp, build_rahp
 from .timing import T2STIRTimingPlan, build_t2stir_timing_plan
@@ -495,7 +495,7 @@ def build_t2stir_waveforms(
 
 __all__ = [
     "T2STIRSequenceWaveforms",
-    "build_spoiler_waveform",
     "build_mbir4_waveforms",
+    "build_spoiler_waveform",
     "build_t2stir_waveforms",
 ]
